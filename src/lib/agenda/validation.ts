@@ -11,6 +11,8 @@ export type ScheduledMessageType = 'text' | 'template';
 export interface AppointmentInput {
   title: string;
   contactId: string;
+  resourceId?: string | null;
+  serviceId?: string | null;
   startsAt: string;
   endsAt: string;
   notes?: string | null;
@@ -36,6 +38,14 @@ export function validateAppointmentInput(value: unknown):
   const raw = value as Record<string, unknown>;
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
   const contactId = typeof raw.contactId === 'string' ? raw.contactId : '';
+  const resourceId = raw.resourceId;
+  if (resourceId !== undefined && resourceId !== null && (typeof resourceId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resourceId))) {
+    return { ok: false, error: 'Profissional inválido.' };
+  }
+  const serviceId = raw.serviceId;
+  if (serviceId !== undefined && serviceId !== null && (typeof serviceId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(serviceId))) {
+    return { ok: false, error: 'Serviço inválido.' };
+  }
   const startsAt = typeof raw.startsAt === 'string' ? raw.startsAt : '';
   const endsAt = typeof raw.endsAt === 'string' ? raw.endsAt : '';
   const start = new Date(startsAt);
@@ -104,6 +114,8 @@ export function validateAppointmentInput(value: unknown):
     data: {
       title,
       contactId,
+      resourceId: resourceId as string | null | undefined,
+      serviceId: serviceId as string | null | undefined,
       startsAt: start.toISOString(),
       endsAt: end.toISOString(),
       notes: typeof raw.notes === 'string' ? raw.notes.trim() || null : null,

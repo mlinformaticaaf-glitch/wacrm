@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import {
-  getCurrentAccount,
-  requireRole,
+  requireEnabledModule,
   toErrorResponse,
 } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
@@ -23,7 +22,7 @@ function bad(message: string) {
  */
 export async function GET() {
   try {
-    const { supabase, accountId } = await getCurrentAccount()
+    const { supabase, accountId } = await requireEnabledModule('ai_agents')
 
     const { data, error } = await supabase
       .from('ai_configs')
@@ -69,7 +68,7 @@ export async function GET() {
  */
 export async function POST(request: Request) {
   try {
-    const { supabase, accountId, userId } = await requireRole('admin')
+    const { supabase, accountId, userId } = await requireEnabledModule('ai_agents', 'admin')
 
     const limit = checkRateLimit(`ai-config:${userId}`, RATE_LIMITS.adminAction)
     if (!limit.success) return rateLimitResponse(limit)
@@ -257,7 +256,7 @@ export async function POST(request: Request) {
  */
 export async function DELETE() {
   try {
-    const { supabase, accountId } = await requireRole('admin')
+    const { supabase, accountId } = await requireEnabledModule('ai_agents', 'admin')
     const { error } = await supabase
       .from('ai_configs')
       .delete()

@@ -17,7 +17,7 @@ export async function PATCH(request: Request, { params }: Context) {
 
     const { data: existing } = await supabase
       .from('appointments')
-      .select('id')
+      .select('id, resource_id')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle();
@@ -33,10 +33,17 @@ export async function PATCH(request: Request, { params }: Context) {
       return NextResponse.json({ error: 'Contato não encontrado.' }, { status: 404 });
     }
 
+    if (input.resourceId && input.resourceId !== existing.resource_id) {
+      const { data: resource } = await supabase.from('business_resources').select('id').eq('account_id', accountId).eq('id', input.resourceId).eq('active', true).maybeSingle();
+      if (!resource) return NextResponse.json({ error: 'Profissional não encontrado ou inativo.' }, { status: 404 });
+    }
+
     const { error } = await supabase
       .from('appointments')
       .update({
         contact_id: input.contactId,
+        ...(input.resourceId !== undefined ? { resource_id: input.resourceId } : {}),
+        ...(input.serviceId !== undefined ? { service_id: input.serviceId } : {}),
         title: input.title,
         notes: input.notes,
         location: input.location,
@@ -47,6 +54,9 @@ export async function PATCH(request: Request, { params }: Context) {
       })
       .eq('id', id)
       .eq('account_id', accountId);
+    if (error?.code === '23P01') return NextResponse.json({ error: 'Este profissional já possui um atendimento neste horário.' }, { status: 409 });
+    if (error?.code === 'P0001') return NextResponse.json({ error: 'Fora da disponibilidade do profissional.' }, { status: 409 });
+    if (error?.code === '23514' && input.serviceId) return NextResponse.json({ error: 'Serviço não encontrado ou inativo.' }, { status: 400 });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
     await supabase

@@ -17,8 +17,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { useAuth } from '@/hooks/use-auth';
 import { formatCurrency } from '@/lib/currency';
+import { isBrlDeal, sumBrlDeals } from '@/lib/deal-totals';
 import { useTranslations } from 'next-intl';
 
 interface PipelineAnalyticsProps {
@@ -48,7 +48,7 @@ function computeStageProbability(
 
 export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
   const t = useTranslations('Pipelines.analytics');
-  const { defaultCurrency } = useAuth();
+  const tCurrency = useTranslations('CurrencyTotals');
   const sortedStages = useMemo(
     () => [...stages].sort((a, b) => a.position - b.position),
     [stages]
@@ -59,11 +59,12 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
     const openDeals = active.filter((d) => d.status !== 'won');
 
     const totalCount = active.length;
-    const totalValue = active.reduce((sum, d) => sum + Number(d.value || 0), 0);
-    const avgValue = totalCount > 0 ? totalValue / totalCount : 0;
+    const brlDeals = active.filter(isBrlDeal);
+    const totalValue = sumBrlDeals(brlDeals);
+    const avgValue = brlDeals.length > 0 ? totalValue / brlDeals.length : 0;
 
     const stageById = new Map(sortedStages.map((s) => [s.id, s]));
-    const weightedValue = openDeals.reduce((sum, d) => {
+    const weightedValue = openDeals.filter(isBrlDeal).reduce((sum, d) => {
       const stage = stageById.get(d.stage_id);
       if (!stage) return sum;
       const prob = computeStageProbability(stage, sortedStages);
@@ -106,21 +107,21 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
         <Metric
           icon={<DollarSign className="text-primary h-4 w-4" />}
           label={t('pipelineValue')}
-          value={formatCurrency(stats.totalValue, defaultCurrency)}
+          value={formatCurrency(stats.totalValue, 'BRL')}
           tooltip={t('pipelineValueTooltip')}
           t={t}
         />
         <Metric
           icon={<Target className="h-4 w-4 text-blue-400" />}
           label={t('avgDealSize')}
-          value={formatCurrency(stats.avgValue, defaultCurrency)}
+          value={formatCurrency(stats.avgValue, 'BRL')}
           tooltip={t('avgDealSizeTooltip')}
           t={t}
         />
         <Metric
           icon={<TrendingUp className="text-primary h-4 w-4" />}
           label={t('weightedValue')}
-          value={formatCurrency(stats.weightedValue, defaultCurrency)}
+          value={formatCurrency(stats.weightedValue, 'BRL')}
           tooltip={t('weightedValueTooltip')}
           t={t}
         />
@@ -139,6 +140,7 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
           t={t}
         />
       </div>
+      <p className="mt-2 text-xs text-muted-foreground">{tCurrency('brlOnly')}</p>
     </TooltipProvider>
   );
 }

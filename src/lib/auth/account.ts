@@ -188,3 +188,24 @@ export async function requireRole(min: AccountRole): Promise<AccountContext> {
   }
   return ctx;
 }
+
+export async function requireEnabledModule(
+  moduleKey: string,
+  minRole?: AccountRole,
+): Promise<AccountContext> {
+  const ctx = minRole ? await requireRole(minRole) : await getCurrentAccount();
+  const { data, error } = await ctx.supabase
+    .from('workspace_modules')
+    .select('status')
+    .eq('account_id', ctx.accountId)
+    .eq('module_key', moduleKey)
+    .maybeSingle();
+  if (error) {
+    console.error('[requireEnabledModule] status lookup failed:', error);
+    throw new Error('Could not verify workspace module access');
+  }
+  if (data?.status !== 'enabled') {
+    throw new ForbiddenError('Workspace module is disabled');
+  }
+  return ctx;
+}

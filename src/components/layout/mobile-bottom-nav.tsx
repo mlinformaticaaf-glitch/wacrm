@@ -12,6 +12,9 @@ import {
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { useBusinessConfig } from '@/hooks/use-business-config';
+import { businessNavigationLabel } from '@/lib/business-settings';
+import { moduleForPath } from '@/lib/business-modules';
 
 const primaryItems = [
   { href: '/dashboard', labelKey: 'dashboard', icon: LayoutDashboard },
@@ -29,16 +32,19 @@ export function MobileBottomNav({
 }) {
   const pathname = usePathname();
   const t = useTranslations('Sidebar');
-  const primaryPathActive = primaryItems.some(
+  const { enabled, segment, loading } = useBusinessConfig();
+  const visibleItems = primaryItems.filter(({ href }) => { const moduleKey = moduleForPath(href); return !moduleKey || (!loading && enabled.includes(moduleKey)); });
+  const primaryPathActive = visibleItems.some(
     ({ href }) => pathname === href || pathname.startsWith(`${href}/`)
   );
 
   return (
     <nav
       aria-label={t('mobileNavigation')}
-      className="border-border bg-card/95 z-20 grid shrink-0 grid-cols-5 border-t px-[max(0.35rem,env(safe-area-inset-left))] pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] supports-backdrop-filter:backdrop-blur-md lg:hidden"
+      style={{ gridTemplateColumns: `repeat(${visibleItems.length + 1}, minmax(0, 1fr))` }}
+      className="border-border bg-card/95 z-20 grid shrink-0 border-t px-[max(0.35rem,env(safe-area-inset-left))] pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] supports-backdrop-filter:backdrop-blur-md lg:hidden"
     >
-      {primaryItems.map(({ href, labelKey, icon: Icon }) => {
+      {visibleItems.map(({ href, labelKey, icon: Icon }) => {
         const active = pathname === href || pathname.startsWith(`${href}/`);
         return (
           <Link
@@ -60,7 +66,7 @@ export function MobileBottomNav({
                 </span>
               ) : null}
             </span>
-            <span className="max-w-full truncate">{t(labelKey)}</span>
+            <span className="max-w-full truncate">{t(businessNavigationLabel(segment, labelKey))}</span>
           </Link>
         );
       })}

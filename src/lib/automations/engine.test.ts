@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
     upsertCalls: [] as { table: string; payload: unknown }[],
     logInserts: [] as Record<string, unknown>[],
     logUpdates: [] as Record<string, unknown>[],
+    conversations: [] as { id: string; account_id: string; contact_id: string; automation_paused_at: null }[],
+    conversationQueries: [] as [string, string, unknown][][],
   },
 }));
 
@@ -37,6 +39,11 @@ vi.mock("./admin-client", () => {
     if (table === "custom_fields") {
       // account-scoped ownership lookup for a custom field definition
       return { data: state.ownedCustomField, error: null };
+    }
+    if (table === "conversations") {
+      state.conversationQueries.push(ops.filters);
+      const match = state.conversations.find((row) => ops.filters.every(([, key, value]) => row[key as keyof typeof row] === value));
+      return { data: match ?? null, error: null };
     }
     if (table === "contact_custom_values") {
       if (type === "upsert") {
@@ -105,6 +112,7 @@ vi.mock("./meta-send", () => ({
 }));
 
 import { runAutomationsForTrigger, triggerMatches } from "./engine";
+import { engineSendText } from "./meta-send";
 import type { Automation } from "@/types";
 
 const ACCOUNT = "acct-1";
@@ -119,6 +127,9 @@ beforeEach(() => {
   h.state.upsertCalls = [];
   h.state.logInserts = [];
   h.state.logUpdates = [];
+  h.state.conversations = [];
+  h.state.conversationQueries = [];
+  vi.mocked(engineSendText).mockClear();
 });
 
 describe("runAutomationsForTrigger — tenant isolation", () => {
@@ -448,5 +459,41 @@ describe("tag_added — conversation policy", () => {
       status: "failed",
       error_message: "tag_added automation cannot send: contact has no existing conversation",
     }));
+  });
+});
+
+describe("conversation context ownership", () => {
+  beforeEach(() => {
+    h.state.owned = { id: "c1" };
+    h.state.automations = [automationWithUpdateStep()];
+    h.state.steps = [{ id: "s1", automation_id: "a1", step_type: "send_message", position: 0, parent_step_id: null, step_config: { text: "Hello" } }];
+    h.state.conversations = [
+      { id: "good", account_id: ACCOUNT, contact_id: "c1", automation_paused_at: null },
+      { id: "other-contact", account_id: ACCOUNT, contact_id: "c2", automation_paused_at: null },
+      { id: "other-account", account_id: "acct-2", contact_id: "c1", automation_paused_at: null },
+    ];
+  });
+
+  it("refuses a same-account conversation belonging to a different contact", async () => {
+    await runAutomationsForTrigger({ accountId: ACCOUNT, triggerType: "new_message_received", contactId: "c1", context: { conversation_id: "other-contact" } });
+    expect(engineSendText).not.toHaveBeenCalled();
+    expect(h.state.conversationQueries).toContainEqual(expect.arrayContaining([
+      ["eq", "id", "other-contact"], ["eq", "account_id", ACCOUNT], ["eq", "contact_id", "c1"],
+    ]));
+  });
+
+  it("refuses a conversation from another account", async () => {
+    await runAutomationsForTrigger({ accountId: ACCOUNT, triggerType: "new_message_received", contactId: "c1", context: { conversation_id: "other-account" } });
+    expect(engineSendText).not.toHaveBeenCalled();
+  });
+
+  it("sends when the conversation belongs to the same account and contact", async () => {
+    await runAutomationsForTrigger({ accountId: ACCOUNT, triggerType: "new_message_received", contactId: "c1", context: { conversation_id: "good" } });
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ accountId: ACCOUNT, contactId: "c1", conversationId: "good" }));
+  });
+
+  it("keeps the fallback lookup for contexts without a conversation", async () => {
+    await runAutomationsForTrigger({ accountId: ACCOUNT, triggerType: "new_message_received", contactId: "c1" });
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ accountId: ACCOUNT, contactId: "c1", conversationId: "good" }));
   });
 });

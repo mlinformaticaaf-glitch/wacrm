@@ -66,4 +66,13 @@ describe('standalone WhatsApp webhook token setup', () => {
 
     expect((await POST(request({ verifyToken: 'secure-webhook-token-123' }))).status).toBe(500)
   })
+
+  it('reports when the webhook settings migration is missing', async () => {
+    mock.upsert.mockResolvedValueOnce({ error: { code: '42P01' } })
+
+    const response = await POST(request({ verifyToken: 'secure-webhook-token-123' }))
+
+    expect(response.status).toBe(503)
+    expect(JSON.stringify(await response.json())).toContain('042_whatsapp_webhook_settings.sql')
+  })
 })

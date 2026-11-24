@@ -5,12 +5,18 @@ import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/use-auth';
+import { useBusinessConfig } from '@/hooks/use-business-config';
+import { moduleForPath } from '@/lib/business-modules';
+import { businessNavigationLabel } from '@/lib/business-settings';
 import { useUnreadNotifications } from '@/hooks/use-unread-notifications';
 import {
   Bell,
+  Boxes,
   Bot,
   CalendarDays,
+  ChartNoAxesCombined,
   Crown,
+  FileText,
   GitBranch,
   LayoutDashboard,
   LogOut,
@@ -22,11 +28,16 @@ import {
   UserCog,
   Users,
   UsersRound,
+  Truck,
+  Wallet,
+  Wrench,
+  TrendingUp,
   Workflow,
   X,
   Zap,
 } from 'lucide-react';
 import type { AccountRole } from '@/lib/auth/roles';
+import type { ModuleEntry } from '@/lib/business-modules';
 
 // Per-role chip metadata used in the sidebar's account strip + the
 // Members tab roster. Keeping this near both consumers in a single
@@ -74,6 +85,8 @@ interface NavItem {
   href: string;
   labelKey: string;
   icon: typeof LayoutDashboard;
+  moduleKey?: string;
+  moduleName?: string;
   /**
    * When true, the nav row renders a small "Beta" chip after the label.
    * Purely informational — doesn't affect routing or access.
@@ -86,6 +99,7 @@ const navItems: NavItem[] = [
   { href: '/inbox', labelKey: 'inbox', icon: MessageSquare },
   { href: '/notifications', labelKey: 'notifications', icon: Bell },
   { href: '/contacts', labelKey: 'contacts', icon: Users },
+  { href: '/catalog', labelKey: 'catalog', icon: Boxes },
   { href: '/agenda', labelKey: 'agenda', icon: CalendarDays },
   { href: '/pipelines', labelKey: 'pipelines', icon: GitBranch },
   { href: '/broadcasts', labelKey: 'broadcasts', icon: Radio },
@@ -98,6 +112,39 @@ const bottomNavItems = [
   { href: '/settings', labelKey: 'settings', icon: Settings },
 ];
 
+const MODULE_NAV_ICONS: Record<string, typeof LayoutDashboard> = {
+  BarChart3: ChartNoAxesCombined,
+  Boxes,
+  Bot,
+  CalendarDays,
+  ChartNoAxesCombined,
+  FileText,
+  Radio,
+  TrendingUp,
+  Truck,
+  Wallet,
+  Workflow,
+  Wrench,
+  Zap,
+};
+
+function moduleNavigationItems(modules: ModuleEntry[]): NavItem[] {
+  const existingPaths = new Set(navItems.map((item) => item.href));
+  return modules
+    .filter((module) => !module.is_core && module.status === 'enabled')
+    .flatMap((module) =>
+      module.routes
+        .filter((route) => route.startsWith('/') && !existingPaths.has(route))
+        .map((route) => ({
+          href: route,
+          labelKey: module.key,
+          icon: MODULE_NAV_ICONS[module.icon] ?? Boxes,
+          moduleKey: module.key,
+          moduleName: module.name,
+        })),
+    );
+}
+
 interface SidebarProps {
   /** Controlled on mobile by the Header's hamburger button. Ignored on lg+. */
   open?: boolean;
@@ -109,9 +156,18 @@ import { useTranslations } from 'next-intl';
 
 export function Sidebar({ open = false, onClose, totalUnread }: SidebarProps) {
   const t = useTranslations('Sidebar');
+  const tModules = useTranslations('Settings.modules');
   const pathname = usePathname();
   const { profile, profileLoading, account, accountRole, signOut } = useAuth();
+  const { enabled, modules, segment, loading: modulesLoading } = useBusinessConfig();
   const unreadNotifications = useUnreadNotifications();
+  const visibleNavItems = [
+    ...navItems.filter((item) => {
+      const moduleKey = moduleForPath(item.href);
+      return !moduleKey || (!modulesLoading && enabled.includes(moduleKey));
+    }),
+    ...moduleNavigationItems(modules),
+  ];
   // Only surface the account-name strip when it actually carries
   // information. A solo user's personal account is named after them
   // (the 017 signup trigger seeds it from `full_name`), so showing it
@@ -199,7 +255,7 @@ export function Sidebar({ open = false, onClose, totalUnread }: SidebarProps) {
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
-            {navItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const isActive =
                 pathname === item.href ||
                 (item.href !== '/dashboard' && pathname.startsWith(item.href));
@@ -227,7 +283,13 @@ export function Sidebar({ open = false, onClose, totalUnread }: SidebarProps) {
                     )}
                   >
                     <item.icon className="h-4 w-4" />
-                    <span className="flex-1">{t(item.labelKey as string)}</span>
+                    <span className="flex-1">
+                      {item.moduleKey
+                        ? tModules.has(`items.${item.moduleKey}.name`)
+                          ? tModules(`items.${item.moduleKey}.name`)
+                          : item.moduleName
+                        : t(businessNavigationLabel(segment, item.labelKey))}
+                    </span>
                     {item.beta && (
                       <span
                         aria-label={t('beta')}

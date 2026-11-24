@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   isWhatsAppConfigConnected,
+  parseCoexistenceSignupError,
   parseCoexistenceSession,
   selectCoexistencePhone,
 } from './coexistence'
@@ -34,8 +35,34 @@ describe('Coexistence signup trust boundaries', () => {
   it('accepts the WABA-only completion sent by Business app signup', () => {
     expect(parseCoexistenceSession('https://web.facebook.com', JSON.stringify({ ...completed, data: { waba_id: '123' } }))).toEqual({ wabaIds: ['123'], wabaId: '123' })
   })
+  it('accepts a coexistence session without requiring a phone number ID', () => {
+    expect(parseCoexistenceSession('https://business.facebook.com', {
+      ...completedV5,
+      data: { messaging_account_ids: ['123'], is_on_biz_app: true },
+    })).toEqual({ wabaIds: ['123'], wabaId: '123' })
+  })
   it('accepts the Embedded Signup v5 completion event', () => {
     expect(parseCoexistenceSession('https://www.facebook.com', completedV5)).toEqual({ wabaIds: ['123'], wabaId: '123', phoneNumberId: '456' })
+  })
+  it('extracts Meta signup error details for display', () => {
+    expect(parseCoexistenceSignupError('https://business.facebook.com', {
+      type: 'WA_EMBEDDED_SIGNUP',
+      event: 'ERROR',
+      data: {
+        error_message: 'The business is not eligible.',
+        error_code: 524126,
+        session_id: 'f34b51dab5e0498',
+      },
+    })).toEqual({
+      message: 'The business is not eligible.',
+      code: 524126,
+      sessionId: 'f34b51dab5e0498',
+    })
+  })
+  it('rejects Meta error messages from untrusted origins', () => {
+    expect(parseCoexistenceSignupError('https://facebook.com.attacker.test', {
+      type: 'WA_EMBEDDED_SIGNUP', event: 'ERROR', data: { error_message: 'forged' },
+    })).toBeNull()
   })
   it('rejects v5 completion for a number outside the Business app', () => {
     expect(parseCoexistenceSession('https://www.facebook.com', {

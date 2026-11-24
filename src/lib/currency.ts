@@ -1,17 +1,17 @@
 /**
  * Currency — single source of truth for deal-value formatting and
- * the currency picker options.
+ * formatting historical currencies.
  *
  * Before this module, ~6 components each defined their own
  * `Intl.NumberFormat(..., { currency: "USD" })` helper with USD
  * baked in. The default currency is now configurable per account
  * (accounts.default_currency, migration 021), so every formatter
  * takes a currency and falls back to DEFAULT_CURRENCY only when
- * nothing is known.
+ * nothing is known. New records use BRL.
  */
 
 /** App-wide fallback when no account/deal currency is available. */
-export const DEFAULT_CURRENCY = "USD";
+export const DEFAULT_CURRENCY = "BRL";
 
 export interface CurrencyOption {
   /** ISO-4217 code, e.g. "USD". Stored verbatim in the DB. */
@@ -34,7 +34,7 @@ export const CURRENCIES: CurrencyOption[] = [
   { code: "INR", label: "Indian Rupee", symbol: "₹" },
   { code: "AUD", label: "Australian Dollar", symbol: "A$" },
   { code: "CAD", label: "Canadian Dollar", symbol: "C$" },
-  { code: "BRL", label: "Brazilian Real", symbol: "R$" },
+  { code: "BRL", label: "Real Brasileiro", symbol: "R$" },
   { code: "JPY", label: "Japanese Yen", symbol: "¥" },
   { code: "CNY", label: "Chinese Yuan", symbol: "¥" },
   { code: "AED", label: "UAE Dirham", symbol: "د.إ" },
@@ -48,7 +48,7 @@ export const CURRENCIES: CurrencyOption[] = [
 /**
  * Format a deal value as a currency string. Whole-number output
  * (no minor units) — deal values are tracked to the dollar across
- * the app. `currency` defaults to USD so callers with nothing better
+ * the app. `currency` defaults to BRL so callers with nothing better
  * stay safe, but pass the account/deal currency wherever known.
  *
  * Total by design: `Intl.NumberFormat` throws a RangeError on a

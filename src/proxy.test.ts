@@ -66,6 +66,7 @@ describe("proxy — refreshed auth cookies survive redirects", () => {
     // Redirect to /dashboard…
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toContain("/dashboard");
+    expect(res.headers.get("cache-control")).toContain("no-store");
     // …and the rotated cookie MUST ride along, otherwise the browser keeps
     // replaying the now-consumed refresh token and the session wedges until
     // the user manually clears cookies.
@@ -84,6 +85,7 @@ describe("proxy — refreshed auth cookies survive redirects", () => {
 
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toContain("/login");
+    expect(res.headers.get("cache-control")).toContain("no-store");
     expect(res.cookies.get(ROTATED.name)?.value).toBe("cleared");
   });
 

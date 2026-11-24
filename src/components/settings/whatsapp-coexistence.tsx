@@ -6,7 +6,10 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { parseCoexistenceSession } from '@/lib/whatsapp/coexistence'
+import {
+  parseCoexistenceSession,
+  parseCoexistenceSignupError,
+} from '@/lib/whatsapp/coexistence'
 
 type Settings = {
   ready: boolean
@@ -116,6 +119,18 @@ export function WhatsAppCoexistence({ connected, isOwner, onConnected }: {
       finally { attempt.current = null; setBusy(false) }
     }
     const listener = (event: MessageEvent) => {
+      const signupError = parseCoexistenceSignupError(event.origin, event.data)
+      if (signupError && attempt.current) {
+        attempt.current = null
+        setBusy(false)
+        const details = [
+          signupError.message,
+          signupError.code !== undefined ? `Código Meta: ${signupError.code}` : null,
+          signupError.sessionId ? `Sessão: ${signupError.sessionId}` : null,
+        ].filter(Boolean).join(' | ')
+        toast.error(details, { duration: 15000 })
+        return
+      }
       const session = parseCoexistenceSession(event.origin, event.data)
       if (!session || !attempt.current) return
       attempt.current.session = session
@@ -144,8 +159,15 @@ export function WhatsAppCoexistence({ connected, isOwner, onConnected }: {
     window.FB.login(response => {
       if (!attempt.current) return
       if (!response.authResponse?.code) {
-        attempt.current = null; setBusy(false)
-        toast.info('Conexão cancelada na Meta.'); return
+        // Meta sends the detailed ERROR session event separately from this
+        // callback; leave the attempt alive briefly so that event can arrive.
+        window.setTimeout(() => {
+          if (!attempt.current) return
+          attempt.current = null
+          setBusy(false)
+          toast.info('Conexão cancelada na Meta.')
+        }, 3000)
+        return
       }
       attempt.current.code = response.authResponse.code
       finishRef.current()

@@ -17,6 +17,7 @@ import { useTranslations } from 'next-intl'
 
 export function PipelineDonut({ data, loading, currency }: PipelineDonutProps) {
   const t = useTranslations('Dashboard.pipelineDonut')
+  const tCurrency = useTranslations('CurrencyTotals')
   return (
     <section className="flex h-full flex-col rounded-xl border border-border bg-card">
       <header className="border-b border-border px-5 py-4">
@@ -24,6 +25,7 @@ export function PipelineDonut({ data, loading, currency }: PipelineDonutProps) {
         <p className="mt-0.5 text-xs text-muted-foreground">
           {t('description')}
         </p>
+        <p className="mt-1 text-xs text-muted-foreground">{tCurrency('brlOnly')}</p>
       </header>
 
       <div className="flex flex-1 flex-col p-5">

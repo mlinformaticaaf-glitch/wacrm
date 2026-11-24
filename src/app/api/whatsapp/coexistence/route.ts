@@ -25,7 +25,10 @@ async function findStoredWebhookVerifyToken(accountId: string) {
     .select('verify_token')
     .eq('account_id', accountId)
     .maybeSingle()
-  if (accountTokenError) throw accountTokenError
+  const missingWebhookSettingsTable =
+    accountTokenError?.code === '42P01' ||
+    accountTokenError?.code === 'PGRST205'
+  if (accountTokenError && !missingWebhookSettingsTable) throw accountTokenError
   if (accountToken?.verify_token) {
     return { token: accountToken.verify_token, accountScoped: true }
   }
@@ -37,7 +40,11 @@ async function findStoredWebhookVerifyToken(accountId: string) {
     .limit(1)
     .maybeSingle()
   if (error) throw error
-  return { token: data?.verify_token ?? null, accountScoped: false }
+  return {
+    token: data?.verify_token ?? null,
+    accountScoped: false,
+    migrationMissing: missingWebhookSettingsTable,
+  }
 }
 
 /**
@@ -182,20 +189,28 @@ export async function GET() {
     }
     let hasVerifyToken = Boolean(existing?.verify_token || process.env.META_WEBHOOK_VERIFY_TOKEN)
     let webhookTokenConfigured = hasVerifyToken
+    let migrationMissing = false
     if (!hasVerifyToken) {
       try {
         const storedToken = await findStoredWebhookVerifyToken(ctx.accountId)
         hasVerifyToken = Boolean(storedToken.token)
         webhookTokenConfigured = storedToken.accountScoped
+        migrationMissing = Boolean(storedToken.migrationMissing)
       } catch (error) {
         console.error('[coexistence] failed to check stored webhook verification token:', error)
         return NextResponse.json({ error: 'Failed to check webhook configuration' }, { status: 500 })
       }
     }
     if (!hasVerifyToken) {
-      problems.push(
-        'Nenhum token de verificação do webhook foi encontrado. Configure META_WEBHOOK_VERIFY_TOKEN no ambiente de produção ou salve o token na configuração WhatsApp antes de conectar.',
-      )
+      if (migrationMissing) {
+        problems.push(
+          'Migração 042_whatsapp_webhook_settings.sql não aplicada no banco de dados.',
+        )
+      } else {
+        problems.push(
+          'Nenhum token de verificação do webhook foi encontrado. Configure META_WEBHOOK_VERIFY_TOKEN no ambiente de produção ou salve o token na configuração WhatsApp antes de conectar.',
+        )
+      }
     }
     const ready = values !== null && problems.length === 0
     const state = randomBytes(32).toString('hex')
@@ -250,7 +265,13 @@ export async function POST(request: NextRequest) {
       || (process.env.META_WEBHOOK_VERIFY_TOKEN ? encrypt(process.env.META_WEBHOOK_VERIFY_TOKEN) : null)
     if (!verifyToken) {
       try {
-        verifyToken = (await findStoredWebhookVerifyToken(ctx.accountId)).token
+        const storedToken = await findStoredWebhookVerifyToken(ctx.accountId)
+        verifyToken = storedToken.token
+        if (!verifyToken && storedToken.migrationMissing) {
+          return NextResponse.json({
+            error: 'A migração 042_whatsapp_webhook_settings.sql precisa ser aplicada no banco antes de conectar.',
+          }, { status: 503 })
+        }
       } catch (error) {
         console.error('[coexistence] failed to load stored webhook verification token:', error)
         return NextResponse.json({ error: 'Failed to load webhook configuration' }, { status: 500 })

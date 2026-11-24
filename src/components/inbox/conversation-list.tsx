@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   CONVERSATION_SELECT,
@@ -8,8 +8,17 @@ import {
   normalizeConversations,
 } from "@/lib/inbox/conversations";
 import { cn } from "@/lib/utils";
-import type { Conversation, ConversationStatus, Sector, Tag } from "@/types";
-import { Search, ChevronDown, X, UsersRound } from "lucide-react";
+import type {
+  AccountMember,
+  Conversation,
+  ConversationPriority,
+  ConversationStatus,
+  OperationalConversationStatus,
+  SlaState,
+  Sector,
+  Tag,
+} from "@/types";
+import { Search, ChevronDown, X, UsersRound, Flag, Clock } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
@@ -23,10 +32,13 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAuth } from "@/hooks/use-auth";
 import { prioritizeConversations, type InboxFilter } from '@/lib/inbox/priority';
+import { getConversationSlaState } from '@/lib/inbox/sla';
 
 interface ConversationListProps {
   activeConversationId: string | null;
   onSelect: (conversation: Conversation) => void;
+  viewMode: "list" | "kanban";
+  onViewModeChange: (viewMode: "list" | "kanban") => void;
   conversations: Conversation[];
   onConversationsLoaded: (conversations: Conversation[]) => void;
   /**
@@ -47,23 +59,31 @@ const STATUS_COLORS: Record<ConversationStatus, string> = {
 
 
 const STATUS_LABELS = { pending: 'filterPending', open: 'filterOpen', closed: 'filterClosed' } as const;
+const BOARD_STATUSES: ConversationStatus[] = ["pending", "open", "closed"];
 
 export function ConversationList({
   activeConversationId,
   onSelect,
+  viewMode,
+  onViewModeChange,
   conversations,
   onConversationsLoaded,
   resyncToken = 0,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
+  const tOps = useTranslations("Inbox.operations");
   const { user } = useAuth();
   
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterActive"), value: "active" },
     { label: t("filterAll"), value: "all" },
     { label: t("filterUnread"), value: "unread" },
-    { label: "Meus atendimentos", value: "mine" },
-    { label: "Aguardando responsável", value: "waiting" },
+    { label: t("filterMine"), value: "mine" },
+    { label: t("filterUnassigned"), value: "unassigned" },
+    { label: t("filterSlaRisk"), value: "sla-risk" },
+    { label: t("filterOverdue"), value: "overdue" },
+    { label: t("filterWaitingCustomer"), value: "waiting-customer" },
+    { label: t("filterNoNextAction"), value: "no-next-action" },
     { label: t("filterOpen"), value: "open" },
     { label: t("filterPending"), value: "pending" },
     { label: t("filterClosed"), value: "closed" },
@@ -72,14 +92,31 @@ export function ConversationList({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("active");
   const [loading, setLoading] = useState(true);
+  const [now, setNow] = useState(0);
   // Contact-based filters (issue #272). Tags use OR logic (a conversation
   // matches if its contact carries any selected tag), consistent with
   // Broadcast audience filtering. Company is an exact match on the field.
   const [tags, setTags] = useState<Tag[]>([]);
   const [sectors, setSectors] = useState<Sector[]>([]);
+  const [members, setMembers] = useState<AccountMember[]>([]);
   const [selectedSectorId, setSelectedSectorId] = useState<string | null>(null);
+  const [selectedOperationalStatus, setSelectedOperationalStatus] =
+    useState<OperationalConversationStatus | "all">("all");
+  const [selectedPriority, setSelectedPriority] =
+    useState<ConversationPriority | "all">("all");
+  const [selectedSlaState, setSelectedSlaState] = useState<SlaState | "all">("all");
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
+  const conversationListRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const initialTimer = setTimeout(() => setNow(Date.now()), 0);
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(timer);
+    };
+  }, []);
 
   // Keep the latest callback in a ref so the fetch effect below can
   // have a stable, empty-dep identity. Previously the fetch useCallback
@@ -159,6 +196,22 @@ export function ConversationList({
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/account/members', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Failed to load account members');
+        return response.json();
+      })
+      .then((payload: { members?: AccountMember[] }) => {
+        if (!cancelled) setMembers(payload.members ?? []);
+      })
+      .catch((error: unknown) => {
+        console.error('Failed to load Inbox assignees:', error);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
   // Company options are derived from the loaded conversations — there's no
   // separate companies table, and only companies with a live conversation
   // are worth offering as an inbox filter.
@@ -177,11 +230,25 @@ export function ConversationList({
     return m;
   }, [tags]);
 
+  const membersById = useMemo(
+    () => new Map(members.map((member) => [member.user_id, member])),
+    [members],
+  );
+
   const filtered = useMemo(() => {
-    let result = prioritizeConversations(conversations, filter, user?.id);
+    let result = prioritizeConversations(conversations, filter, user?.id, now);
 
     if (selectedSectorId !== null) {
       result = result.filter((c) => c.sector_id === selectedSectorId);
+    }
+    if (selectedOperationalStatus !== "all") {
+      result = result.filter((c) => c.operational_status === selectedOperationalStatus);
+    }
+    if (selectedPriority !== "all") {
+      result = result.filter((c) => (c.priority ?? "normal") === selectedPriority);
+    }
+    if (selectedSlaState !== "all") {
+      result = result.filter((c) => getConversationSlaState(c, now) === selectedSlaState);
     }
 
     // Contact-based filters (tags via OR logic, exact company match).
@@ -205,7 +272,43 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, search, selectedTagIds, selectedCompany, selectedSectorId, user?.id]);
+  }, [
+    conversations,
+    filter,
+    search,
+    selectedTagIds,
+    selectedCompany,
+    selectedSectorId,
+    selectedOperationalStatus,
+    selectedPriority,
+    selectedSlaState,
+    user?.id,
+    now,
+  ]);
+
+  const conversationsByStatus = useMemo(() => {
+    const groups: Record<ConversationStatus, Conversation[]> = {
+      pending: [],
+      open: [],
+      closed: [],
+    };
+
+    for (const conversation of filtered) {
+      groups[conversation.status].push(conversation);
+    }
+
+    return groups;
+  }, [filtered]);
+
+  useLayoutEffect(() => {
+    if (!activeConversationId) return;
+
+    const activeItem = Array.from(
+      conversationListRef.current?.querySelectorAll<HTMLButtonElement>("[data-conversation-id]") ?? []
+    ).find((item) => item.dataset.conversationId === activeConversationId);
+
+    activeItem?.scrollIntoView({ block: "nearest" });
+  }, [activeConversationId, filtered, viewMode]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -216,9 +319,19 @@ export function ConversationList({
   const clearContactFilters = useCallback(() => {
     setSelectedTagIds([]);
     setSelectedCompany(null);
+    setSelectedSectorId(null);
+    setSelectedOperationalStatus("all");
+    setSelectedPriority("all");
+    setSelectedSlaState("all");
   }, []);
 
-  const hasContactFilters = selectedTagIds.length > 0 || selectedCompany !== null;
+  const hasExtraFilters =
+    selectedTagIds.length > 0 ||
+    selectedCompany !== null ||
+    selectedSectorId !== null ||
+    selectedOperationalStatus !== "all" ||
+    selectedPriority !== "all" ||
+    selectedSlaState !== "all";
 
   const handleSearchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -240,7 +353,12 @@ export function ConversationList({
     // w-full on mobile so the list occupies the whole viewport when it's
     // the single pane showing; fixed 320px on desktop where it shares the
     // row with the thread + contact sidebar.
-    <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-80">
+    <div
+      className={cn(
+        "flex h-full w-full min-w-0 flex-col border-r border-border bg-card",
+        viewMode === "kanban" ? "lg:flex-1" : "lg:w-80"
+      )}
+    >
       {/* Search + Filter */}
       <div className="space-y-2 border-b border-border p-3">
         <div className="relative">
@@ -280,6 +398,28 @@ export function ConversationList({
             </DropdownMenuContent>
           </DropdownMenu>
 
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className={cn(
+                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
+                selectedSlaState !== "all" ? "text-primary" : "text-muted-foreground",
+              )}
+            >
+              {selectedSlaState === "all" ? t("filterSla") : tOps(`sla${selectedSlaState.charAt(0).toUpperCase()}${selectedSlaState.slice(1)}`)}
+              <ChevronDown className="size-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="border-border bg-popover">
+              <DropdownMenuItem onClick={() => setSelectedSlaState("all")}>
+                {tOps("allSlaStatuses")}
+              </DropdownMenuItem>
+              {(["normal", "warning", "breached", "paused"] as const).map((state) => (
+                <DropdownMenuItem key={state} onClick={() => setSelectedSlaState(state)}>
+                  {tOps(`sla${state.charAt(0).toUpperCase()}${state.slice(1)}`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           {sectors.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -313,6 +453,68 @@ export function ConversationList({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className={cn(
+                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
+                selectedOperationalStatus !== "all" ? "text-primary" : "text-muted-foreground",
+              )}
+            >
+              {selectedOperationalStatus === "all"
+                ? tOps("status")
+                : tOps(`status${selectedOperationalStatus.replace(/(^|_)(\w)/g, (_, _separator: string, letter: string) => letter.toUpperCase())}`)}
+              <ChevronDown className="size-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="border-border bg-popover">
+              <DropdownMenuItem onClick={() => setSelectedOperationalStatus("all")}>
+                {tOps("allStatuses")}
+              </DropdownMenuItem>
+              {([
+                "pending",
+                "open",
+                "waiting_customer",
+                "waiting_internal",
+                "scheduled",
+                "resolved",
+                "closed",
+              ] as const).map((status) => (
+                <DropdownMenuItem
+                  key={status}
+                  onClick={() => setSelectedOperationalStatus(status)}
+                >
+                  {tOps(`status${status.replace(/(^|_)(\w)/g, (_, _separator: string, letter: string) => letter.toUpperCase())}`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className={cn(
+                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
+                selectedPriority !== "all" ? "text-primary" : "text-muted-foreground",
+              )}
+            >
+              {selectedPriority === "all"
+                ? tOps("priority")
+                : tOps(`priority${selectedPriority.charAt(0).toUpperCase()}${selectedPriority.slice(1)}`)}
+              <ChevronDown className="size-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="border-border bg-popover">
+              <DropdownMenuItem onClick={() => setSelectedPriority("all")}>
+                {tOps("allPriorities")}
+              </DropdownMenuItem>
+              {(["low", "normal", "high", "urgent"] as const).map((priority) => (
+                <DropdownMenuItem
+                  key={priority}
+                  onClick={() => setSelectedPriority(priority)}
+                >
+                  {tOps(`priority${priority.charAt(0).toUpperCase()}${priority.slice(1)}`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           {tags.length > 0 && (
             <DropdownMenu>
@@ -401,10 +603,79 @@ export function ConversationList({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+
+          <div
+            role="group"
+            aria-label={t("viewMode")}
+            className="ml-auto flex shrink-0 items-center rounded-md border border-border p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === "list"}
+              onClick={() => onViewModeChange("list")}
+              className={cn(
+                "rounded px-2 py-1 text-xs",
+                viewMode === "list"
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {t("listView")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "kanban"}
+              onClick={() => onViewModeChange("kanban")}
+              className={cn(
+                "rounded px-2 py-1 text-xs",
+                viewMode === "kanban"
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {t("kanbanView")}
+            </button>
+          </div>
         </div>
 
-        {hasContactFilters && (
+        {hasExtraFilters && (
           <div className="flex flex-wrap items-center gap-1">
+            {selectedSectorId && (
+              <button
+                onClick={() => setSelectedSectorId(null)}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
+              >
+                {sectors.find((sector) => sector.id === selectedSectorId)?.name}
+                <X className="size-3" />
+              </button>
+            )}
+            {selectedOperationalStatus !== "all" && (
+              <button
+                onClick={() => setSelectedOperationalStatus("all")}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
+              >
+                {tOps(`status${selectedOperationalStatus.replace(/(^|_)(\w)/g, (_, _separator: string, letter: string) => letter.toUpperCase())}`)}
+                <X className="size-3" />
+              </button>
+            )}
+            {selectedPriority !== "all" && (
+              <button
+                onClick={() => setSelectedPriority("all")}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
+              >
+                {tOps(`priority${selectedPriority.charAt(0).toUpperCase()}${selectedPriority.slice(1)}`)}
+                <X className="size-3" />
+              </button>
+            )}
+            {selectedSlaState !== "all" && (
+              <button
+                onClick={() => setSelectedSlaState("all")}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
+              >
+                {tOps(`sla${selectedSlaState.charAt(0).toUpperCase()}${selectedSlaState.slice(1)}`)}
+                <X className="size-3" />
+              </button>
+            )}
             {selectedTagIds.map((id) => {
               const tag = tagsById.get(id);
               return (
@@ -447,17 +718,70 @@ export function ConversationList({
           every conversation instead of shrinking to the remaining
           space — the list then overflows and gets clipped by the
           parent's overflow-hidden with no scrollbar (issue #229). */}
-      <ScrollArea className="min-h-0 flex-1">
-        {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      {loading ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center py-12">
+          <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        </div>
+      ) : viewMode === "kanban" ? (
+        <div
+          ref={conversationListRef}
+          className="min-h-0 flex-1 overflow-auto p-3"
+        >
+          <div className="grid h-full min-h-80 min-w-[42rem] grid-cols-3 gap-3">
+            {BOARD_STATUSES.map((status) => {
+              const statusConversations = conversationsByStatus[status];
+
+              return (
+                <section
+                  key={status}
+                  className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-muted/20"
+                  aria-label={t(STATUS_LABELS[status])}
+                >
+                  <header className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2">
+                    <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      <span className={cn("size-2 rounded-full", STATUS_COLORS[status])} />
+                      {t(STATUS_LABELS[status])}
+                    </span>
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {statusConversations.length}
+                    </span>
+                  </header>
+                  <ScrollArea className="min-h-0 flex-1">
+                    <div className="flex flex-col gap-2 p-2">
+                      {statusConversations.length === 0 ? (
+                        <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                          {t("emptyStatus")}
+                        </p>
+                      ) : (
+                        statusConversations.map((conv) => (
+                          <ConversationItem
+                            key={conv.id}
+                            conversation={conv}
+                            isActive={conv.id === activeConversationId}
+                            onSelect={handleSelect}
+                            t={t}
+                            sector={sectors.find((sector) => sector.id === conv.sector_id)}
+                            assignee={conv.assigned_agent_id ? membersById.get(conv.assigned_agent_id) : undefined}
+                            tOps={tOps}
+                            now={now}
+                            layout="kanban"
+                          />
+                        ))
+                      )}
+                    </div>
+                  </ScrollArea>
+                </section>
+              );
+            })}
           </div>
-        ) : filtered.length === 0 ? (
-          <div className="px-4 py-12 text-center">
-            <p className="text-sm text-muted-foreground">{t("noConversations")}</p>
-          </div>
-        ) : (
-          <div className="flex flex-col">
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="px-4 py-12 text-center">
+          <p className="text-sm text-muted-foreground">{t("noConversations")}</p>
+        </div>
+      ) : (
+        <ScrollArea className="min-h-0 flex-1">
+          <div ref={conversationListRef} className="flex flex-col">
             {filtered.map((conv, index) => (
               <div key={conv.id}>
                 {(index === 0 || filtered[index - 1].status !== conv.status) && (
@@ -466,18 +790,21 @@ export function ConversationList({
                     <span className="tabular-nums">{filtered.filter((item) => item.status === conv.status).length}</span>
                   </h3>
                 )}
-              <ConversationItem
-                conversation={conv}
-                isActive={conv.id === activeConversationId}
-                onSelect={handleSelect}
-                t={t}
-                sector={sectors.find((sector) => sector.id === conv.sector_id)}
-              />
+                <ConversationItem
+                  conversation={conv}
+                  isActive={conv.id === activeConversationId}
+                  onSelect={handleSelect}
+                  t={t}
+                  sector={sectors.find((sector) => sector.id === conv.sector_id)}
+                  assignee={conv.assigned_agent_id ? membersById.get(conv.assigned_agent_id) : undefined}
+                  tOps={tOps}
+                  now={now}
+                />
               </div>
             ))}
           </div>
-        )}
-      </ScrollArea>
+        </ScrollArea>
+      )}
     </div>
   );
 }
@@ -487,7 +814,11 @@ interface ConversationItemProps {
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
   t: ReturnType<typeof useTranslations>;
+  tOps: ReturnType<typeof useTranslations>;
   sector?: Sector;
+  assignee?: AccountMember;
+  now: number;
+  layout?: "list" | "kanban";
 }
 
 function ConversationItem({
@@ -495,7 +826,11 @@ function ConversationItem({
   isActive,
   onSelect,
   t,
+  tOps,
   sector,
+  assignee,
+  now,
+  layout = "list",
 }: ConversationItemProps) {
   const contact = conversation.contact;
   const displayName = contact?.name || contact?.phone || t("unknown");
@@ -510,13 +845,31 @@ function ConversationItem({
         addSuffix: false,
       })
     : "";
+  const slaState = getConversationSlaState(conversation, now);
+  const priority = conversation.priority ?? "normal";
+  const priorityColor = {
+    low: "text-muted-foreground",
+    normal: "text-foreground",
+    high: "text-orange-400",
+    urgent: "text-red-400",
+  }[priority];
+  const visibleTags = (contact?.tags ?? []).slice(0, 3);
+  const extraTags = Math.max((contact?.tags?.length ?? 0) - visibleTags.length, 0);
+  const overdueAction = !!conversation.next_action_at && Date.parse(conversation.next_action_at) < now;
 
   return (
     <button
+      data-conversation-id={conversation.id}
       onClick={handleClick}
       className={cn(
-        "flex w-full items-start gap-3 overflow-hidden px-3 py-3.5 text-left transition-colors hover:bg-muted/50",
-        isActive && "border-l-2 border-primary bg-muted/70"
+        "flex w-full items-start gap-3 overflow-hidden text-left transition-colors",
+        layout === "kanban"
+          ? "rounded-md border border-border bg-card px-3 py-3 shadow-sm hover:border-primary/40 hover:bg-muted/50"
+          : "px-3 py-3.5 hover:bg-muted/50",
+        isActive &&
+          (layout === "kanban"
+            ? "border-primary bg-muted/70"
+            : "border-l-2 border-primary bg-muted/70")
       )}
     >
       {/* Avatar */}
@@ -557,11 +910,58 @@ function ConversationItem({
             title={t(STATUS_LABELS[conversation.status])}
           />
         </div>
-        {sector && (
-          <span className="col-span-2 inline-flex w-fit max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: sector.color }} />
-            <span className="truncate">{sector.name}</span>
+        <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className={cn("inline-flex items-center gap-0.5 text-[10px]", priorityColor)} title={tOps("priority")}>
+            <Flag className="size-3" />
+            {tOps(`priority${priority.charAt(0).toUpperCase()}${priority.slice(1)}`)}
           </span>
+          {assignee && (
+            <span className="inline-flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-[9px] font-medium text-foreground" title={assignee.full_name}>
+              {assignee.avatar_url ? (
+                <img src={assignee.avatar_url} alt="" className="size-full object-cover" />
+              ) : (
+                (assignee.full_name || "?").charAt(0).toUpperCase()
+              )}
+            </span>
+          )}
+          {sector && (
+            <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: sector.color }} />
+              <span className="truncate">{sector.name}</span>
+            </span>
+          )}
+          {slaState && (
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 text-[10px]",
+                slaState === "normal" && "bg-primary/10 text-primary",
+                slaState === "warning" && "bg-amber-500/10 text-amber-400",
+                slaState === "breached" && "bg-red-500/10 text-red-400",
+                slaState === "paused" && "bg-muted text-muted-foreground",
+              )}
+            >
+              {tOps(`sla${slaState.charAt(0).toUpperCase()}${slaState.slice(1)}`)}
+            </span>
+          )}
+          {overdueAction && (
+            <Clock className="size-3 text-red-400" aria-label={tOps("nextActionOverdue")} />
+          )}
+        </div>
+        {visibleTags.length > 0 && (
+          <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-1">
+            {visibleTags.map((tag) => (
+              <span
+                key={tag.id}
+                className="max-w-24 truncate rounded-full px-1.5 py-0.5 text-[9px]"
+                style={{ backgroundColor: `${tag.color}20`, color: tag.color }}
+              >
+                {tag.name}
+              </span>
+            ))}
+            {extraTags > 0 && (
+              <span className="text-[9px] text-muted-foreground">+{extraTags}</span>
+            )}
+          </div>
         )}
       </div>
     </button>

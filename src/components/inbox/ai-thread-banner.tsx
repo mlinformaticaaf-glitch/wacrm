@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useAuth } from "@/hooks/use-auth";
+import { useEnabledModule } from "@/hooks/use-business-config";
 
 // ------------------------------------------------------------
 // Account AI status is the same for every conversation, so cache it per
@@ -80,6 +81,7 @@ export function AiThreadBanner({
 }: AiThreadBannerProps) {
   const t = useTranslations("Inbox.aiBanner");
   const { accountId } = useAuth();
+  const aiEnabled = useEnabledModule("ai_agents");
   const [autoReplyOn, setAutoReplyOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   // Optimistic local mirror of the pause flag so the banner flips
@@ -89,13 +91,13 @@ export function AiThreadBanner({
   useEffect(() => setPaused(disabled), [conversationId, disabled]);
 
   useEffect(() => {
-    if (!accountId) return;
+    if (!accountId || !aiEnabled) return;
     let alive = true;
     fetchAiAccountStatus(accountId).then((s) => alive && setAutoReplyOn(s.autoReplyOn));
     return () => {
       alive = false;
     };
-  }, [accountId]);
+  }, [accountId, aiEnabled]);
 
   const toggle = useCallback(
     async (paused: boolean) => {
@@ -135,7 +137,7 @@ export function AiThreadBanner({
   );
 
   // Account has no auto-reply → nothing to show. (Still loading → nothing.)
-  if (!autoReplyOn) return null;
+  if (!aiEnabled || !autoReplyOn) return null;
 
   // Paused here (a human took over, or the model handed off).
   if (paused) {

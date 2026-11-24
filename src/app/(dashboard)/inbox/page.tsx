@@ -13,13 +13,11 @@ import type {
   Conversation,
   Message,
   Contact,
-  ConversationStatus,
 } from '@/types';
 import { useRealtime } from '@/hooks/use-realtime';
 import { ConversationList } from '@/components/inbox/conversation-list';
 import { MessageThread } from '@/components/inbox/message-thread';
 import { ContactSidebar } from '@/components/inbox/contact-sidebar';
-import { toast } from 'sonner';
 import { WifiOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -50,6 +48,7 @@ function InboxPageInner() {
   const deepLinkConvId = searchParams.get('c');
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationView, setConversationView] = useState<"list" | "kanban">("list");
   const [activeConversation, setActiveConversation] =
     useState<Conversation | null>(null);
   const [activeContact, setActiveContact] = useState<Contact | null>(null);
@@ -75,6 +74,7 @@ function InboxPageInner() {
    * below reconciles to the stored value right after mount instead.
    */
   const [contactPanelOpen, setContactPanelOpen] = useState(true);
+  const [mobileContactPanelOpen, setMobileContactPanelOpen] = useState(false);
   useEffect(() => {
     try {
       const stored = localStorage.getItem(CONTACT_PANEL_STORAGE_KEY);
@@ -459,6 +459,7 @@ function InboxPageInner() {
       if (activeConversation?.id === conv.id) return;
       setActiveConversation(conv);
       setActiveContact(conv.contact ?? null);
+      setMobileContactPanelOpen(false);
       setMessages([]);
       // Optimistically clear the unread badge for this conv. The
       // server-side reset is fired by the unread-reset effect inside
@@ -496,6 +497,7 @@ function InboxPageInner() {
   const handleCloseConversation = useCallback(() => {
     setActiveConversation(null);
     setActiveContact(null);
+    setMobileContactPanelOpen(false);
     setMessages([]);
     // Clearing the ref lets the deep-link auto-selector fire again if
     // the user later visits /inbox?c=<same-id> — desirable UX.
@@ -523,13 +525,27 @@ function InboxPageInner() {
     []
   );
 
-  const handleStatusChange = useCallback(
-    (conversationId: string, status: ConversationStatus) => {
+  const handleOperationalChange = useCallback(
+    (conversationId: string, patch: Partial<Conversation>) => {
+      const mergedPatch: Partial<Conversation> = {
+        ...patch,
+        ...(patch.operational_status
+          ? {
+              status:
+                patch.operational_status === 'closed' ||
+                patch.operational_status === 'resolved'
+                  ? 'closed'
+                  : patch.operational_status === 'pending'
+                    ? 'pending'
+                    : 'open',
+            }
+          : {}),
+      };
       setConversations((prev) =>
-        prev.map((c) => (c.id === conversationId ? { ...c, status } : c))
+        prev.map((c) => (c.id === conversationId ? { ...c, ...mergedPatch } : c))
       );
       setActiveConversation((prev) =>
-        prev?.id === conversationId ? { ...prev, status } : prev
+        prev?.id === conversationId ? { ...prev, ...mergedPatch } : prev
       );
     },
     []
@@ -567,10 +583,8 @@ function InboxPageInner() {
   );
 
   // On mobile (<lg) we show a SINGLE pane — either the list or the
-  // thread — rather than cramming both side-by-side. Selecting a
-  // conversation slides the thread in; the thread's back button pops
-  // it back to the list. On lg+ both panes render side-by-side as
-  // before, unchanged.
+  // thread — rather than cramming all three columns side-by-side.
+  // Desktop keeps the list, thread, and contact context visible together.
   const hasActiveConv = !!activeConversation;
 
   return (
@@ -585,66 +599,103 @@ function InboxPageInner() {
       )}
 
       <div className="flex flex-1 overflow-hidden">
-        {/* Left panel: Conversation list.
-            Hidden on mobile when a conversation is selected so the
-            thread can occupy the full width. Always visible on lg+. */}
         <div
           className={cn(
-            'flex h-full flex-1 lg:flex-none',
+            'flex h-full min-w-0',
+            conversationView === 'kanban' ? 'flex-1' : 'flex-1 lg:flex-none lg:w-80',
             hasActiveConv ? 'hidden lg:flex' : 'flex'
           )}
         >
           <ConversationList
             activeConversationId={activeConversation?.id ?? null}
             onSelect={handleSelectConversation}
+            viewMode={conversationView}
+            onViewModeChange={setConversationView}
             conversations={conversations}
             onConversationsLoaded={handleConversationsLoaded}
             resyncToken={resyncToken}
           />
         </div>
 
-        {/* Center panel: Message thread.
-            Hidden on mobile when no conversation is selected so the
-            list can occupy the full width. Always visible on lg+
-            (shows its own empty-state if no thread is picked yet).
+        <>
+            {/* Center panel: Message thread.
+                Hidden on mobile when no conversation is selected so the
+                list can occupy the full width. Always visible on lg+
+                (shows its own empty-state if no thread is picked yet).
 
-            `min-w-0` is load-bearing: without it, a single wide piece
-            of content inside the thread (long quote preview, very
-            long URL in a message body) forces the flex child past
-            its share and pushes the contact-sidebar panel off-screen
-            on the right. Issue #165. */}
-        <div
-          className={cn(
-            'flex h-full min-w-0 flex-1 lg:flex',
-            hasActiveConv ? 'flex' : 'hidden lg:flex'
-          )}
-        >
-          <MessageThread
-            conversation={activeConversation}
-            contact={activeContact}
-            messages={messages}
-            onMessagesLoaded={handleMessagesLoaded}
-            onNewMessage={handleNewMessage}
-            onUpdateMessage={handleUpdateMessage}
-            onStatusChange={handleStatusChange}
-            onRoutingChange={handleRoutingChange}
-            onBack={handleCloseConversation}
-            resyncToken={resyncToken}
-            onRefresh={handleManualRefresh}
-            contactPanelOpen={contactPanelOpen}
-            onToggleContactPanel={handleToggleContactPanel}
-          />
-        </div>
+                `min-w-0` is load-bearing: without it, a single wide piece
+                of content inside the thread (long quote preview, very
+                long URL in a message body) forces the flex child past
+                its share and pushes the contact-sidebar panel off-screen
+                on the right. Issue #165. */}
+            <div
+              className={cn(
+                'flex h-full min-w-0 flex-1 lg:flex',
+                hasActiveConv ? 'flex' : 'hidden lg:flex'
+              )}
+            >
+              <MessageThread
+                conversation={activeConversation}
+                contact={activeContact}
+                messages={messages}
+                onMessagesLoaded={handleMessagesLoaded}
+                onNewMessage={handleNewMessage}
+                onUpdateMessage={handleUpdateMessage}
+                onOperationalChange={handleOperationalChange}
+                onRoutingChange={handleRoutingChange}
+                onBack={handleCloseConversation}
+                resyncToken={resyncToken}
+                onRefresh={handleManualRefresh}
+                contactPanelOpen={contactPanelOpen}
+                onToggleContactPanel={handleToggleContactPanel}
+                mobileContactPanelOpen={mobileContactPanelOpen}
+                onToggleMobileContactPanel={() =>
+                  setMobileContactPanelOpen((previous) => !previous)
+                }
+              />
+            </div>
 
-        {/* Right panel: Contact sidebar — desktop only, and only when the
-            agent hasn't collapsed it via the thread-header toggle (#258).
-            On mobile it's always hidden (the `lg:block` below), so the
-            toggle — which is itself desktop-only — never affects it. */}
-        {contactPanelOpen && (
-          <div className="hidden lg:block">
-            <ContactSidebar contact={activeContact} />
-          </div>
-        )}
+            {/* Right panel: Contact sidebar — desktop only, and only when the
+                agent hasn't collapsed it via the thread-header toggle (#258).
+                On mobile it's always hidden (the `lg:block` below), so the
+                toggle — which is itself desktop-only — never affects it. */}
+            {contactPanelOpen && (
+              <div className="hidden lg:block">
+                <ContactSidebar
+                  contact={activeContact}
+                  conversation={activeConversation}
+                  onOperationalChange={handleOperationalChange}
+                />
+              </div>
+            )}
+            {mobileContactPanelOpen && activeConversation && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={t('contactContext')}
+                className="fixed inset-0 z-50 flex justify-end bg-black/50 lg:hidden"
+                onClick={() => setMobileContactPanelOpen(false)}
+              >
+                <div
+                  className="flex h-full w-[min(90vw,360px)] flex-col bg-card shadow-xl"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setMobileContactPanelOpen(false)}
+                    className="flex h-10 shrink-0 items-center justify-end px-3 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    {t('closeContactContext')}
+                  </button>
+                  <ContactSidebar
+                    contact={activeContact}
+                    conversation={activeConversation}
+                    onOperationalChange={handleOperationalChange}
+                  />
+                </div>
+              </div>
+            )}
+        </>
       </div>
     </div>
   );

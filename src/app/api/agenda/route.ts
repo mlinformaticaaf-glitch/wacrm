@@ -78,12 +78,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Contato não encontrado.' }, { status: 404 });
     }
 
+    if (input.resourceId) {
+      const { data: resource } = await supabase.from('business_resources').select('id').eq('account_id', accountId).eq('id', input.resourceId).eq('active', true).maybeSingle();
+      if (!resource) return NextResponse.json({ error: 'Profissional não encontrado ou inativo.' }, { status: 404 });
+    }
+
     const { data: appointment, error } = await supabase
       .from('appointments')
       .insert({
         account_id: accountId,
         user_id: userId,
         contact_id: input.contactId,
+        resource_id: input.resourceId ?? null,
+        service_id: input.serviceId ?? null,
         title: input.title,
         notes: input.notes,
         location: input.location,
@@ -95,6 +102,9 @@ export async function POST(request: Request) {
       .single();
 
     if (error || !appointment) {
+      if (error?.code === '23P01') return NextResponse.json({ error: 'Este profissional já possui um atendimento neste horário.' }, { status: 409 });
+      if (error?.code === 'P0001') return NextResponse.json({ error: 'Fora da disponibilidade do profissional.' }, { status: 409 });
+      if (error?.code === '23514' && input.serviceId) return NextResponse.json({ error: 'Serviço não encontrado ou inativo.' }, { status: 400 });
       return NextResponse.json(
         { error: error?.message ?? 'Não foi possível criar o atendimento.' },
         { status: 500 },

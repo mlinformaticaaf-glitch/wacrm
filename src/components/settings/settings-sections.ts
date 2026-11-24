@@ -1,13 +1,16 @@
 import {
+  Building2,
   Coins,
   FileText,
   KeyRound,
   LayoutGrid,
+  Boxes,
   Network,
   Palette,
   PlugZap,
   Shield,
   Tags,
+  Timer,
   User,
   UsersRound,
   Zap,
@@ -27,6 +30,8 @@ export const SETTINGS_SECTIONS = [
   'profile',
   'security',
   'appearance',
+  'business',
+  'modules',
   'whatsapp',
   'templates',
   'quick-replies',
@@ -34,6 +39,7 @@ export const SETTINGS_SECTIONS = [
   'deals',
   'members',
   'sectors',
+  'sla',
   'api',
 ] as const;
 
@@ -54,6 +60,8 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
   profile: { id: 'profile', label: 'Your profile', icon: User, group: 'account' },
   security: { id: 'security', label: 'Login & security', icon: Shield, group: 'account' },
   appearance: { id: 'appearance', label: 'Appearance', icon: Palette, group: 'account' },
+  business: { id: 'business', label: 'My business', icon: Building2, group: 'workspace' },
+  modules: { id: 'modules', label: 'Modules', icon: Boxes, group: 'workspace' },
   whatsapp: { id: 'whatsapp', label: 'WhatsApp', icon: PlugZap, group: 'workspace' },
   templates: { id: 'templates', label: 'Templates', icon: FileText, group: 'workspace' },
   'quick-replies': { id: 'quick-replies', label: 'Quick replies', icon: Zap, group: 'workspace' },
@@ -61,6 +69,7 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
   deals: { id: 'deals', label: 'Deals & currency', icon: Coins, group: 'workspace' },
   members: { id: 'members', label: 'Team members', icon: UsersRound, group: 'workspace' },
   sectors: { id: 'sectors', label: 'Service sectors', icon: Network, group: 'workspace' },
+  sla: { id: 'sla', label: 'SLA', icon: Timer, group: 'workspace' },
   api: { id: 'api', label: 'API keys', icon: KeyRound, group: 'workspace' },
 };
 

@@ -9,7 +9,8 @@ import type {
   Message,
   MessageReaction,
   Contact,
-  ConversationStatus,
+  OperationalConversationStatus,
+  ConversationPriority,
   MessageTemplate,
   InteractiveMessagePayload,
 } from "@/types";
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   PanelRightOpen,
   PanelRightClose,
+  Flag,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useTranslations } from "next-intl";
@@ -46,6 +48,11 @@ import { AutomationPauseBanner } from './automation-pause-banner';
 import { buildReplyPreview } from "./reply-quote";
 import { toast } from "sonner";
 import { ConversationRouting } from "./conversation-routing";
+import { AppointmentAction } from "./appointment-action";
+import { QuoteAction } from "./quote-action";
+import { ServiceOrderAction } from "./service-order-action";
+import { ProtocolAction } from "./protocol-action";
+import { getConversationSlaState, getSlaMinutesRemaining } from "@/lib/inbox/sla";
 
 interface ReplyDraft {
   id: string;
@@ -67,7 +74,7 @@ interface MessageThreadProps {
   onMessagesLoaded: (messages: Message[]) => void;
   onNewMessage: (message: Message) => void;
   onUpdateMessage: (id: string, updates: Partial<Message>) => void;
-  onStatusChange: (conversationId: string, status: ConversationStatus) => void;
+  onOperationalChange: (conversationId: string, patch: Partial<Conversation>) => void;
   onRoutingChange: (
     conversationId: string,
     patch: { sector_id: string | null; assigned_agent_id: string | null },
@@ -104,6 +111,8 @@ interface MessageThreadProps {
    */
   contactPanelOpen?: boolean;
   onToggleContactPanel?: () => void;
+  mobileContactPanelOpen?: boolean;
+  onToggleMobileContactPanel?: () => void;
 }
 
 function formatDateSeparator(dateStr: string, t: ReturnType<typeof useTranslations>): string {
@@ -130,10 +139,20 @@ function groupMessagesByDate(messages: Message[]) {
   return groups;
 }
 
-const STATUS_OPTIONS: { label: string; value: ConversationStatus; color: string }[] = [
-  { label: "Open", value: "open", color: "text-primary" },
-  { label: "Pending", value: "pending", color: "text-amber-400" },
-  { label: "Closed", value: "closed", color: "text-muted-foreground" },
+const STATUS_OPTIONS: { label: string; value: OperationalConversationStatus; color: string }[] = [
+  { label: "statusPending", value: "pending", color: "text-amber-400" },
+  { label: "statusOpen", value: "open", color: "text-primary" },
+  { label: "statusWaitingCustomer", value: "waiting_customer", color: "text-orange-400" },
+  { label: "statusWaitingInternal", value: "waiting_internal", color: "text-violet-400" },
+  { label: "statusScheduled", value: "scheduled", color: "text-sky-400" },
+  { label: "statusResolved", value: "resolved", color: "text-emerald-400" },
+  { label: "statusClosed", value: "closed", color: "text-muted-foreground" },
+];
+const PRIORITY_OPTIONS: { label: string; value: ConversationPriority; color: string }[] = [
+  { label: "priorityLow", value: "low", color: "text-muted-foreground" },
+  { label: "priorityNormal", value: "normal", color: "text-foreground" },
+  { label: "priorityHigh", value: "high", color: "text-orange-400" },
+  { label: "priorityUrgent", value: "urgent", color: "text-red-400" },
 ];
 
 /**
@@ -155,21 +174,26 @@ export function MessageThread({
   onMessagesLoaded,
   onNewMessage,
   onUpdateMessage,
-  onStatusChange,
+  onOperationalChange,
   onRoutingChange,
   onBack,
   resyncToken = 0,
   onRefresh,
   contactPanelOpen,
   onToggleContactPanel,
+  mobileContactPanelOpen,
+  onToggleMobileContactPanel,
 }: MessageThreadProps) {
   const t = useTranslations("Inbox.messageThread");
   const tTimer = useTranslations("Inbox.sessionTimer");
   const tQuote = useTranslations("Inbox.replyQuote");
+  const tOps = useTranslations("Inbox.operations");
 
   const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
+  const [savingPriority, setSavingPriority] = useState(false);
+  const [now, setNow] = useState(0);
   const savingStatusRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
@@ -197,6 +221,15 @@ export function MessageThread({
     }, 700);
   }, [isRefreshing, onRefresh]);
   const [replyTo, setReplyTo] = useState<ReplyDraft | null>(null);
+
+  useEffect(() => {
+    const initialTimer = setTimeout(() => setNow(Date.now()), 0);
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(timer);
+    };
+  }, []);
 
   // 24-hour session timer
   const sessionInfo = useMemo(() => {
@@ -419,7 +452,7 @@ export function MessageThread({
 
   const handleSend = useCallback(
     async (text: string, replyToId?: string) => {
-      if (!conversation) return;
+      if (!conversation) return false;
 
       const tempId = `temp-${Date.now()}`;
 
@@ -457,18 +490,20 @@ export function MessageThread({
           toast.error(`Falha ao enviar: ${reason}`);
           // Mark the optimistic bubble as failed so the user sees what happened
           onUpdateMessage(tempId, { status: "failed" });
-          return;
+          return false;
         }
 
         // Success — the realtime INSERT event will replace the temp bubble
         // with the real DB row. If realtime hasn't arrived yet, at least
         // flip status to 'sent' so the UI stops showing "sending".
         onUpdateMessage(tempId, { status: "sent" });
+        return true;
       } catch (err) {
         console.error("Failed to send message:", err);
         const reason = err instanceof Error ? err.message : "network error";
         toast.error(`Falha ao enviar: ${reason}`);
         onUpdateMessage(tempId, { status: "failed" });
+        return false;
       }
     },
     [conversation, onNewMessage, onUpdateMessage]
@@ -594,29 +629,51 @@ export function MessageThread({
   );
 
   const handleStatusChange = useCallback(
-    async (status: ConversationStatus) => {
-      if (!conversation || savingStatusRef.current || conversation.status === status) return;
+    async (status: OperationalConversationStatus) => {
+      if (!conversation || savingStatusRef.current || conversation.operational_status === status) return;
       savingStatusRef.current = true;
       setSavingStatus(true);
       try {
-        const supabase = createClient();
-        const { data, error } = await supabase
-          .from("conversations")
-          .update({ status })
-          .eq("id", conversation.id)
-          .select('id, status')
-          .single();
-        if (error || !data) throw error ?? new Error('Status not saved');
-        onStatusChange(conversation.id, data.status as ConversationStatus);
+        const response = await fetch(`/api/conversations/${conversation.id}/operational`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operational_status: status }),
+        });
+        const payload = await response.json();
+        if (!response.ok || !payload.conversation) {
+          throw new Error(payload.error || "Status not saved");
+        }
+        onOperationalChange(conversation.id, payload.conversation);
       } catch {
-        toast.error(t('statusSaveError'));
+        toast.error(tOps('saveError'));
       } finally {
         savingStatusRef.current = false;
         setSavingStatus(false);
       }
     },
-    [conversation, onStatusChange, t]
+    [conversation, onOperationalChange, tOps]
   );
+
+  const handlePriorityChange = useCallback(async (priority: ConversationPriority) => {
+    if (!conversation || conversation.priority === priority || savingPriority) return;
+    setSavingPriority(true);
+    try {
+      const response = await fetch(`/api/conversations/${conversation.id}/operational`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ priority }),
+      });
+      const payload = await response.json();
+      if (!response.ok || !payload.conversation) {
+        throw new Error(payload.error || "Priority not saved");
+      }
+      onOperationalChange(conversation.id, payload.conversation);
+    } catch {
+      toast.error(tOps('saveError'));
+    } finally {
+      setSavingPriority(false);
+    }
+  }, [conversation, onOperationalChange, savingPriority, tOps]);
 
   const handleOpenTemplates = useCallback(() => {
     setTemplateModalOpen(true);
@@ -821,8 +878,12 @@ export function MessageThread({
   const displayName = contact.name || contact.phone;
   const messageGroups = groupMessagesByDate(messages);
   const currentStatus = STATUS_OPTIONS.find(
-    (s) => s.value === conversation.status
+    (s) => s.value === (conversation.operational_status ?? conversation.status)
   );
+  const currentPriority = PRIORITY_OPTIONS.find((option) => option.value === conversation.priority);
+  const slaNow = now;
+  const slaState = getConversationSlaState(conversation, slaNow);
+  const slaMinutes = getSlaMinutesRemaining(conversation, slaNow);
   const assignedAgentId = conversation.assigned_agent_id ?? null;
 
   return (
@@ -873,6 +934,10 @@ export function MessageThread({
         </div>
 
         <div className="flex items-center gap-2">
+          <AppointmentAction key={contact.id} contact={contact} />
+          <QuoteAction key={conversation.id} contactId={contact.id} conversationId={conversation.id} sessionExpired={sessionInfo.expired} onSend={handleSend} />
+          <ServiceOrderAction key={`service-order-${conversation.id}`} contactId={contact.id} conversationId={conversation.id} />
+          <ProtocolAction key={`protocol-${conversation.id}`} contactId={contact.id} conversationId={conversation.id} />
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
               smaller laptops; this lets agents reclaim it when they just
@@ -893,6 +958,21 @@ export function MessageThread({
               )}
             >
               {contactPanelOpen ? (
+                <PanelRightClose className="h-4 w-4" />
+              ) : (
+                <PanelRightOpen className="h-4 w-4" />
+              )}
+            </button>
+          )}
+          {onToggleMobileContactPanel && (
+            <button
+              type="button"
+              onClick={onToggleMobileContactPanel}
+              aria-label={mobileContactPanelOpen ? t("hideContactPanel") : t("showContactPanel")}
+              aria-pressed={mobileContactPanelOpen}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
+            >
+              {mobileContactPanelOpen ? (
                 <PanelRightClose className="h-4 w-4" />
               ) : (
                 <PanelRightOpen className="h-4 w-4" />
@@ -922,13 +1002,32 @@ export function MessageThread({
             </button>
           )}
 
-          {/* Status dropdown */}
+          {slaState && (
+            <Badge
+              variant="outline"
+              className={cn(
+                "hidden gap-1 text-[10px] sm:inline-flex",
+                slaState === "normal" && "text-primary",
+                slaState === "warning" && "border-amber-500/40 text-amber-400",
+                slaState === "breached" && "border-red-500/40 text-red-400",
+                slaState === "paused" && "text-muted-foreground",
+              )}
+            >
+              {slaState === "paused"
+                ? tOps("slaPaused")
+                : slaState === "breached"
+                  ? tOps("slaOverdue", { minutes: Math.abs(slaMinutes ?? 0) })
+                  : tOps("slaRemaining", { minutes: Math.max(slaMinutes ?? 0, 0) })}
+            </Badge>
+          )}
+
+          {/* Operational status */}
           <DropdownMenu>
             <DropdownMenuTrigger disabled={savingStatus} aria-busy={savingStatus} className={cn(
                   "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
                   currentStatus?.color ?? "text-muted-foreground"
                 )}>
-                {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
+                {currentStatus ? tOps(currentStatus.label) : t("status")}
                 <ChevronDown className="h-3 w-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -941,7 +1040,34 @@ export function MessageThread({
                   onClick={() => handleStatusChange(opt.value)}
                   className={cn("text-sm", opt.color)}
                 >
-                  {t(`status${opt.label}`)}
+                  {tOps(opt.label)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={savingPriority}
+              aria-busy={savingPriority}
+              className={cn(
+                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
+                currentPriority?.color ?? "text-muted-foreground",
+              )}
+              aria-label={tOps("priority")}
+            >
+              <Flag className="size-3" />
+              <span className="hidden sm:inline">{currentPriority ? tOps(currentPriority.label) : tOps("priorityNormal")}</span>
+              <ChevronDown className="h-3 w-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="border-border bg-popover">
+              {PRIORITY_OPTIONS.map((option) => (
+                <DropdownMenuItem
+                  key={option.value}
+                  onClick={() => void handlePriorityChange(option.value)}
+                  className={cn("text-sm", option.color)}
+                >
+                  {tOps(option.label)}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>

@@ -18,8 +18,8 @@ import type { Deal, PipelineStage } from "@/types";
 import { DealCard } from "./deal-card";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
-import { useAuth } from "@/hooks/use-auth";
 import { formatCurrency } from "@/lib/currency";
+import { sumBrlDeals } from "@/lib/deal-totals";
 import { useTranslations } from "next-intl";
 
 interface PipelineBoardProps {
@@ -37,7 +37,7 @@ export function PipelineBoard({
   onAddDeal,
   onEditDeal,
 }: PipelineBoardProps) {
-  const { defaultCurrency } = useAuth();
+  const tCurrency = useTranslations("CurrencyTotals");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
 
   const sortedStages = useMemo(
@@ -103,20 +103,18 @@ export function PipelineBoard({
           natural layout. The board can still overflow horizontally on
           lg+ once a pipeline has many stages (columns keep a 260px
           min-width), so a thin scrollbar stays visible on desktop. */}
+      <p className="mb-2 text-xs text-muted-foreground">{tCurrency("brlOnly")}</p>
       <div className="pipeline-scroll flex snap-x snap-mandatory gap-3 overflow-x-auto pb-4 lg:snap-none">
         {sortedStages.map((stage) => {
           const stageDeals = dealsByStage.get(stage.id) ?? [];
-          const totalValue = stageDeals.reduce(
-            (s, d) => s + Number(d.value || 0),
-            0,
-          );
+          const totalValue = sumBrlDeals(stageDeals);
           return (
             <StageColumn
               key={stage.id}
               stage={stage}
               deals={stageDeals}
               totalValue={totalValue}
-              currency={defaultCurrency}
+              currency="BRL"
               onAddDeal={onAddDeal}
               onEditDeal={onEditDeal}
             />

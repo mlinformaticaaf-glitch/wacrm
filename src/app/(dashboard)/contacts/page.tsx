@@ -23,6 +23,13 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import {
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+} from '@/components/ui/context-menu';
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -588,11 +595,15 @@ export default function ContactsPage() {
               </TableRow>
             ) : (
               contacts.map((contact) => (
-                <TableRow
-                  key={contact.id}
-                  className="border-border hover:bg-muted/50 cursor-pointer"
-                  onClick={() => openDetail(contact.id)}
-                >
+                <ContextMenu key={contact.id}>
+                  <ContextMenuTrigger
+                    render={
+                      <TableRow
+                        className="border-border hover:bg-muted/50 cursor-pointer"
+                        onClick={() => openDetail(contact.id)}
+                      />
+                    }
+                  >
                   <TableCell onClick={(e) => e.stopPropagation()}>
                     <Checkbox
                       checked={selected.has(contact.id)}
@@ -691,7 +702,25 @@ export default function ContactsPage() {
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>
-                </TableRow>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    <ContextMenuItem onClick={() => openDetail(contact.id)}>
+                      {t('viewAction')}
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => openEditForm(contact)}>
+                      <Pencil className="size-4" />
+                      {t('editAction')}
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem
+                      variant="destructive"
+                      onClick={() => confirmDelete(contact)}
+                    >
+                      <Trash2 className="size-4" />
+                      {t('deleteAction')}
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
               ))
             )}
           </TableBody>

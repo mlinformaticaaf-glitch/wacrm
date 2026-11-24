@@ -161,12 +161,105 @@ export interface ContactNote {
 }
 
 export type ConversationStatus = 'open' | 'pending' | 'closed';
+export type OperationalConversationStatus =
+  | 'pending'
+  | 'open'
+  | 'waiting_customer'
+  | 'waiting_internal'
+  | 'scheduled'
+  | 'resolved'
+  | 'closed';
+export type ConversationPriority = 'low' | 'normal' | 'high' | 'urgent';
+export type NextActionType =
+  | 'reply_customer'
+  | 'call_customer'
+  | 'send_quote'
+  | 'follow_up'
+  | 'schedule'
+  | 'internal_task'
+  | 'check_payment'
+  | 'other';
+export type SlaState = 'normal' | 'warning' | 'breached' | 'paused';
+
+export interface SlaPolicy {
+  id: string;
+  account_id: string;
+  name: string;
+  first_response_minutes: number;
+  reply_minutes: number;
+  business_hours_only: boolean;
+  warning_threshold_percent: number;
+  applies_to_sector_id: string | null;
+  is_default: boolean;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationOperationalEvent {
+  id: string;
+  account_id: string;
+  conversation_id: string;
+  actor_type: 'user' | 'automation' | 'ai' | 'system';
+  actor_id: string | null;
+  event_type:
+    | 'created'
+    | 'status_changed'
+    | 'priority_changed'
+    | 'owner_changed'
+    | 'sector_changed'
+    | 'next_action_set'
+    | 'next_action_completed'
+    | 'sla_breached'
+    | 'task_created'
+    | 'task_completed';
+  previous_value: unknown;
+  new_value: unknown;
+  created_at: string;
+}
+
+export type TaskStatus = 'pending' | 'completed' | 'cancelled';
+export interface Task {
+  id: string;
+  account_id: string;
+  contact_id: string | null;
+  conversation_id: string | null;
+  related_entity_type: 'deal' | 'service_order' | 'appointment' | 'protocol' | 'order' | null;
+  related_entity_id: string | null;
+  title: string;
+  description: string | null;
+  due_at: string;
+  priority: ConversationPriority;
+  assignee_user_id: string | null;
+  created_by_user_id: string;
+  status: TaskStatus;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface Conversation {
   id: string;
   user_id: string;
   contact_id: string;
   status: ConversationStatus;
+  operational_status?: OperationalConversationStatus;
+  priority?: ConversationPriority;
+  sla_policy_id?: string | null;
+  first_response_due_at?: string | null;
+  first_response_warning_at?: string | null;
+  next_response_due_at?: string | null;
+  next_response_warning_at?: string | null;
+  first_response_at?: string | null;
+  next_action_at?: string | null;
+  next_action_type?: NextActionType | null;
+  next_action_description?: string | null;
+  resolution_reason?: string | null;
+  last_customer_message_at?: string | null;
+  last_agent_message_at?: string | null;
+  resolved_at?: string | null;
+  closed_at?: string | null;
+  sla_paused_at?: string | null;
   assigned_agent_id?: string;
   sector_id?: string;
   claimed_at?: string;

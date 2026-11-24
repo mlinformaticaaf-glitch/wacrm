@@ -13,6 +13,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import { DEFAULT_CURRENCY } from "@/lib/currency";
+import { watchInitialSession } from "./auth-session";
 import {
   canEditSettings as canEditSettingsFor,
   canManageMembers as canManageMembersFor,
@@ -55,6 +56,8 @@ interface AuthContextValue {
    * user object.
    */
   loading: boolean;
+  /** Session lookup failed or timed out; this is not a confirmed sign-out. */
+  sessionError: boolean;
   /**
    * Profile-row loading. Stays true until `fetchProfile` settles
    * (success, missing row, or error). Code that branches on
@@ -116,6 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [account, setAccount] = useState<AccountSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState(false);
   // Tracked separately from `loading`. The session settles fast (one
   // local cookie read); the profile fetch crosses the network and
   // settles later. Callers that gate on `profile.*` need to know which
@@ -229,24 +233,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const supabase = createClient();
     let mounted = true;
 
-    const safetyTimer = setTimeout(() => {
-      if (mounted) {
+    const cancelInitial = watchInitialSession(supabase.auth.getSession(), {
+      timeout: () => {
         console.warn("[AuthProvider] getSession() timed out after 3s");
+        setSessionError(true);
         setLoading(false);
-        setProfileLoading(false);
-      }
-    }, 3000);
-
-    const init = async () => {
-      try {
-        const {
-          data: { session },
-          error,
-        } = await supabase.auth.getSession();
-
-        if (error) console.error("[AuthProvider] getSession error:", error.message);
-
-        if (!mounted) return;
+      },
+      failed: () => {
+        setSessionError(true);
+        setLoading(false);
+      },
+      resolved: (session) => {
+        setSessionError(false);
         const currentUser = session?.user ?? null;
         setUser(currentUser);
 
@@ -262,20 +260,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // path (the route guard or redirect should fire instead).
           setProfileLoading(false);
         }
-      } catch (err) {
-        console.error("[AuthProvider] init threw:", err);
-      } finally {
-        if (mounted) setLoading(false);
-        clearTimeout(safetyTimer);
-      }
-    };
-
-    init();
+        setLoading(false);
+      },
+    });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!mounted) return;
+      cancelInitial();
+      setSessionError(false);
       const currentUser = session?.user ?? null;
       setUser(currentUser);
 
@@ -295,7 +289,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       mounted = false;
-      clearTimeout(safetyTimer);
+      cancelInitial();
       subscription.unsubscribe();
     };
   }, [fetchProfile]);
@@ -339,11 +333,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         profile,
         loading,
+        sessionError,
         profileLoading,
         signOut,
         refreshProfile,
         account,
-        defaultCurrency: account?.default_currency ?? DEFAULT_CURRENCY,
+        defaultCurrency: DEFAULT_CURRENCY,
         ...derived,
       }}
     >
@@ -367,6 +362,7 @@ export function useAuth(): AuthContextValue {
       user: null,
       profile: null,
       loading: false,
+      sessionError: false,
       profileLoading: false,
       signOut: async () => {
         window.location.href = "/login";

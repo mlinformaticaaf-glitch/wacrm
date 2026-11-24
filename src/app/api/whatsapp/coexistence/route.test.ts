@@ -58,6 +58,20 @@ describe('Coexistence onboarding endpoint', () => {
       expect.stringContaining('META_WEBHOOK_VERIFY_TOKEN'),
     )
   })
+  it('reports the missing standalone webhook migration clearly', async () => {
+    vi.stubEnv('META_WEBHOOK_VERIFY_TOKEN', '')
+    mock.query.maybeSingle.mockResolvedValue({ data: null, error: null })
+    mock.admin.maybeSingle
+      .mockResolvedValueOnce({ data: null, error: { code: '42P01' } })
+      .mockResolvedValueOnce({ data: null, error: null })
+
+    const settings = await (await GET()).json()
+
+    expect(settings.ready).toBe(false)
+    expect(settings.problems).toEqual([
+      expect.stringContaining('042_whatsapp_webhook_settings.sql'),
+    ])
+  })
   it('rejects an invalid nonce or origin before exchanging the code', async () => {
     expect((await POST(request({ state: 'wrong' }))).status).toBe(403)
     expect((await POST(request({}, 'https://evil.example'))).status).toBe(403)

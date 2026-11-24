@@ -6,6 +6,7 @@
 !.env.example
 !.env.local.example
 .codex-remote-attachments/
+supabase/.temp/
 AUDITORIA_META_COEXISTENCIA_WACRM.md
 
 # Local build/editor noise.

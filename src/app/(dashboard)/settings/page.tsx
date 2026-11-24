@@ -15,10 +15,13 @@ import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { QuickRepliesManager } from '@/components/settings/quick-replies-manager';
 import { FieldsAndTagsPanel } from '@/components/settings/fields-and-tags-panel';
+import { BusinessSettings } from '@/components/settings/business-settings';
 import { DealsSettings } from '@/components/settings/deals-settings';
 import { MembersTab } from '@/components/settings/members-tab';
 import { SectorsSettings } from '@/components/settings/sectors-settings';
+import { SlaSettings } from '@/components/settings/sla-settings';
 import { ApiKeysSettings } from '@/components/settings/api-keys-settings';
+import { WorkspaceModulesSettings } from '@/components/settings/workspace-modules-settings';
 import {
   resolveSection,
   type SettingsSection,
@@ -74,6 +77,8 @@ function SettingsPageInner() {
     profile: <ProfileForm />,
     security: <SecurityPanel />,
     appearance: <AppearancePanel />,
+    business: <BusinessSettings />,
+    modules: <WorkspaceModulesSettings />,
     whatsapp: <WhatsAppConfig />,
     templates: <TemplateManager />,
     'quick-replies': <QuickRepliesManager />,
@@ -81,6 +86,7 @@ function SettingsPageInner() {
     deals: <DealsSettings />,
     members: <MembersTab />,
     sectors: <SectorsSettings />,
+    sla: <SlaSettings />,
     api: <ApiKeysSettings />,
   };
 

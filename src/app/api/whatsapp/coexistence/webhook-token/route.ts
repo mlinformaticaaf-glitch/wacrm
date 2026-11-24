@@ -40,6 +40,11 @@ export async function POST(request: NextRequest) {
 
     if (error) {
       console.error('[coexistence] failed to save webhook verification token:', error)
+      if (error.code === '42P01' || error.code === 'PGRST205') {
+        return NextResponse.json({
+          error: 'A migração 042_whatsapp_webhook_settings.sql precisa ser aplicada no banco antes de salvar o token.',
+        }, { status: 503 })
+      }
       return NextResponse.json({ error: 'Não foi possível salvar o token do webhook.' }, { status: 500 })
     }
 
