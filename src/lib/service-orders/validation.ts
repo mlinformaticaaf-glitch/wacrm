@@ -14,6 +14,12 @@ export const SERVICE_ORDER_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as c
 export type ServiceOrderStatus = (typeof SERVICE_ORDER_STATUSES)[number];
 export type ServiceOrderPriority = (typeof SERVICE_ORDER_PRIORITIES)[number];
 
+export interface ServiceOrderChecklistItem {
+  title: string;
+  completed: boolean;
+  completed_at: string | null;
+}
+
 export interface ServiceOrderInput {
   contact_id: string;
   conversation_id: string | null;
@@ -28,6 +34,7 @@ export interface ServiceOrderInput {
   estimate_minor: string | null;
   due_at: string | null;
   owner_user_id: string | null;
+  checklist?: ServiceOrderChecklistItem[];
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -56,6 +63,25 @@ export function validateServiceOrder(value: unknown): ServiceOrderInput | null {
   const dueAt = optionalText(input.due_at, 40);
   const equipment = optionalText(input.equipment, 160);
   const reportedIssue = optionalText(input.reported_issue, 4000);
+  let checklist: ServiceOrderChecklistItem[] | undefined;
+  if (input.checklist !== undefined) {
+    if (!Array.isArray(input.checklist) || input.checklist.length > 50) return null;
+    checklist = [];
+    for (const rawItem of input.checklist) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return null;
+      const item = rawItem as Record<string, unknown>;
+      const title = optionalText(item.title, 160);
+      if (!title || title === undefined || typeof item.completed !== 'boolean') return null;
+      let completedAt: string | null = null;
+      if (item.completed_at !== undefined && item.completed_at !== null && item.completed_at !== '') {
+        if (typeof item.completed_at !== 'string' || !Number.isFinite(Date.parse(item.completed_at))) return null;
+        completedAt = item.completed_at;
+      }
+      if (item.completed && !completedAt) completedAt = new Date().toISOString();
+      if (!item.completed) completedAt = null;
+      checklist.push({ title, completed: item.completed, completed_at: completedAt });
+    }
+  }
 
   if (
     !contactId ||
@@ -107,5 +133,6 @@ export function validateServiceOrder(value: unknown): ServiceOrderInput | null {
     estimate_minor: estimateMinor,
     due_at: dueAt,
     owner_user_id: ownerUserId,
+    ...(checklist === undefined ? {} : { checklist }),
   };
 }

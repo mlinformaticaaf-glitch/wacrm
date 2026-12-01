@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireEnabledModule, toErrorResponse } from '@/lib/auth/account';
 import { validateServiceOrder } from '@/lib/service-orders/validation';
+import { readServiceOrderSettings } from '@/lib/service-orders/settings';
 
 export async function GET(request: Request) {
   try {
@@ -43,6 +44,20 @@ export async function POST(request: Request) {
     const { supabase, accountId, userId } = await requireEnabledModule('service_orders', 'agent');
     const input = validateServiceOrder(await request.json().catch(() => null));
     if (!input) return NextResponse.json({ error: 'Dados da ordem de serviço inválidos.' }, { status: 400 });
+
+    const { data: module, error: moduleError } = await supabase
+      .from('workspace_modules')
+      .select('settings')
+      .eq('account_id', accountId)
+      .eq('module_key', 'service_orders')
+      .eq('status', 'enabled')
+      .maybeSingle();
+    if (moduleError) {
+      console.error('[service-orders] module settings lookup failed:', moduleError);
+      return NextResponse.json({ error: 'Não foi possível carregar as configurações de OS.' }, { status: 500 });
+    }
+    if (!module) return NextResponse.json({ error: 'O módulo de ordens de serviço está desativado.' }, { status: 403 });
+    const settings = readServiceOrderSettings(module.settings);
 
     const { data: contact, error: contactError } = await supabase
       .from('contacts')
@@ -92,6 +107,9 @@ export async function POST(request: Request) {
         account_id: accountId,
         contact_name_snapshot: (contact.name?.trim() || contact.phone).slice(0, 160),
         created_by_user_id: userId,
+        warranty_days: settings.warrantyDays,
+        warranty_terms: settings.warrantyTerms,
+        checklist: settings.defaultChecklist.map((title) => ({ title, completed: false })),
       })
       .select()
       .single();

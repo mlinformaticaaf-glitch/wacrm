@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireEnabledModule, toErrorResponse } from '@/lib/auth/account';
 import { validateProtocol } from '@/lib/protocols/validation';
+import { readProtocolSettings } from '@/lib/protocols/settings';
 
 export async function GET(request: Request) {
   try {
@@ -44,6 +45,36 @@ export async function POST(request: Request) {
     const input = validateProtocol(await request.json().catch(() => null));
     if (!input) return NextResponse.json({ error: 'Dados do protocolo inválidos.' }, { status: 400 });
 
+    const { data: module, error: moduleError } = await supabase
+      .from('workspace_modules')
+      .select('settings')
+      .eq('account_id', accountId)
+      .eq('module_key', 'documents_protocols')
+      .eq('status', 'enabled')
+      .maybeSingle();
+    if (moduleError) {
+      console.error('[protocols] module settings lookup failed:', moduleError);
+      return NextResponse.json({ error: 'Não foi possível carregar as configurações de protocolo.' }, { status: 500 });
+    }
+    if (!module) return NextResponse.json({ error: 'O módulo de documentos e protocolos está desativado.' }, { status: 403 });
+    const settings = readProtocolSettings(module.settings);
+    let protocolNumber = input.protocol_number;
+    if (!protocolNumber) {
+      const { data: sequence, error: sequenceError } = await supabase.rpc('reserve_protocol_number', {
+        p_account_id: accountId,
+      });
+      if (sequenceError || sequence === null) {
+        console.error('[protocols] number reservation failed:', sequenceError);
+        return NextResponse.json({ error: 'Não foi possível gerar o número do protocolo.' }, { status: 500 });
+      }
+      protocolNumber = String(sequence);
+    }
+    const dueAt = input.due_at ?? (
+      settings.defaultDeadlineDays > 0
+        ? new Date(Date.now() + settings.defaultDeadlineDays * 24 * 60 * 60 * 1000).toISOString()
+        : null
+    );
+
     const { data: contact, error: contactError } = await supabase
       .from('contacts')
       .select('name,phone')
@@ -75,6 +106,8 @@ export async function POST(request: Request) {
       .from('protocols')
       .insert({
         ...input,
+        protocol_number: protocolNumber,
+        due_at: dueAt,
         account_id: accountId,
         contact_name_snapshot: (contact.name?.trim() || contact.phone).slice(0, 160),
         created_by_user_id: userId,
@@ -83,6 +116,9 @@ export async function POST(request: Request) {
       .single();
     if (error) {
       console.error('[protocols] create failed:', error);
+      if (error.code === '23505') {
+        return NextResponse.json({ error: 'O número do protocolo já está em uso.' }, { status: 409 });
+      }
       return NextResponse.json({ error: 'Não foi possível criar o protocolo.' }, { status: 500 });
     }
     return NextResponse.json({ protocol: data }, { status: 201 });

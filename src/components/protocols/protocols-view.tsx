@@ -1,12 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Pencil, Plus, Search } from 'lucide-react';
+import Link from 'next/link';
+import { Loader2, Pencil, Plus, Search, Settings2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslations } from 'next-intl';
 import { useAuth } from '@/hooks/use-auth';
+import { useBusinessConfig } from '@/hooks/use-business-config';
 import { createClient } from '@/lib/supabase/client';
 import { PROTOCOL_STATUSES, type ProtocolStatus } from '@/lib/protocols/validation';
+import { readProtocolSettings } from '@/lib/protocols/settings';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -114,7 +117,9 @@ function formFromProtocol(protocol: Protocol): ProtocolForm {
 
 export function ProtocolsView() {
   const t = useTranslations('Protocols');
-  const { accountId, canSendMessages } = useAuth();
+  const { accountId, canSendMessages, canEditSettings } = useAuth();
+  const { modules } = useBusinessConfig();
+  const protocolSettings = readProtocolSettings(modules.find((module) => module.key === 'documents_protocols')?.workspace_settings);
   const [protocols, setProtocols] = useState<Protocol[]>([]);
   const [contacts, setContacts] = useState<ContactOption[]>([]);
   const [query, setQuery] = useState('');
@@ -236,7 +241,17 @@ export function ProtocolsView() {
           <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('description')}</p>
         </div>
-        {canSendMessages && <Button onClick={() => start()}><Plus className="size-4" />{t('new')}</Button>}
+        <div className="flex items-center gap-2">
+          {canEditSettings && (
+            <Link
+              href="/protocols/settings"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 md:h-8 md:px-2.5"
+            >
+              <Settings2 className="size-4" />{t('settings')}
+            </Link>
+          )}
+          {canSendMessages && <Button onClick={() => start()}><Plus className="size-4" />{t('new')}</Button>}
+        </div>
       </header>
 
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
@@ -322,11 +337,14 @@ export function ProtocolsView() {
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="protocol-number">{t('number')}</Label>
-                <Input id="protocol-number" maxLength={80} value={form.protocol_number} onChange={(event) => update('protocol_number', event.target.value)} />
+                <Input id="protocol-number" maxLength={80} placeholder={t('autoNumber')} value={form.protocol_number} onChange={(event) => update('protocol_number', event.target.value)} />
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="protocol-act">{t('actType')}</Label>
-                <Input id="protocol-act" required maxLength={160} value={form.act_type} onChange={(event) => update('act_type', event.target.value)} />
+                <Input id="protocol-act" list="protocol-type-options" required maxLength={160} value={form.act_type} onChange={(event) => update('act_type', event.target.value)} />
+                <datalist id="protocol-type-options">
+                  {protocolSettings.protocolTypes.map((type) => <option key={type} value={type} />)}
+                </datalist>
               </div>
               <div className="grid gap-2 sm:col-span-2">
                 <Label htmlFor="protocol-interested">{t('interestedParty')}</Label>

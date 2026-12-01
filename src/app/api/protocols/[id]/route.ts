@@ -13,6 +13,30 @@ export async function PATCH(request: Request, context: Context) {
     const input = validateProtocol(await request.json().catch(() => null));
     if (!input) return NextResponse.json({ error: 'Dados do protocolo inválidos.' }, { status: 400 });
 
+    const { data: current, error: currentError } = await supabase
+      .from('protocols')
+      .select('protocol_number')
+      .eq('account_id', accountId)
+      .eq('id', id)
+      .maybeSingle();
+    if (currentError) {
+      console.error('[protocols] existing record lookup failed:', currentError);
+      return NextResponse.json({ error: 'Não foi possível carregar o protocolo.' }, { status: 500 });
+    }
+    if (!current) return NextResponse.json({ error: 'Protocolo não encontrado.' }, { status: 404 });
+
+    let protocolNumber = input.protocol_number ?? current.protocol_number;
+    if (!protocolNumber) {
+      const { data: sequence, error: sequenceError } = await supabase.rpc('reserve_protocol_number', {
+        p_account_id: accountId,
+      });
+      if (sequenceError || sequence === null) {
+        console.error('[protocols] number reservation failed:', sequenceError);
+        return NextResponse.json({ error: 'Não foi possível gerar o número do protocolo.' }, { status: 500 });
+      }
+      protocolNumber = String(sequence);
+    }
+
     const { data: contact, error: contactError } = await supabase
       .from('contacts')
       .select('name,phone')
@@ -44,6 +68,7 @@ export async function PATCH(request: Request, context: Context) {
       .from('protocols')
       .update({
         ...input,
+        protocol_number: protocolNumber,
         contact_name_snapshot: (contact.name?.trim() || contact.phone).slice(0, 160),
       })
       .eq('account_id', accountId)
@@ -52,6 +77,9 @@ export async function PATCH(request: Request, context: Context) {
       .maybeSingle();
     if (error) {
       console.error('[protocols] update failed:', error);
+      if (error.code === '23505') {
+        return NextResponse.json({ error: 'O número do protocolo já está em uso.' }, { status: 409 });
+      }
       return NextResponse.json({ error: 'Não foi possível salvar o protocolo.' }, { status: 500 });
     }
     if (!data) return NextResponse.json({ error: 'Protocolo não encontrado.' }, { status: 404 });

@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2, Pencil, Plus, Search } from 'lucide-react';
+import Link from 'next/link';
+import { Loader2, Pencil, Plus, Search, Settings2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslations } from 'next-intl';
 import { useAuth } from '@/hooks/use-auth';
+import { useBusinessConfig } from '@/hooks/use-business-config';
 import { createClient } from '@/lib/supabase/client';
 import {
   SERVICE_ORDER_PRIORITIES,
@@ -12,11 +14,13 @@ import {
   type ServiceOrderPriority,
   type ServiceOrderStatus,
 } from '@/lib/service-orders/validation';
+import { readServiceOrderSettings } from '@/lib/service-orders/settings';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Checkbox } from '@/components/ui/checkbox';
 
 interface ServiceOrder {
   id: string;
@@ -34,6 +38,9 @@ interface ServiceOrder {
   estimate_minor: number | string | null;
   currency: string;
   due_at: string | null;
+  warranty_days: number;
+  warranty_terms: string;
+  checklist: { title: string; completed: boolean; completed_at: string | null }[];
 }
 
 interface ContactOption {
@@ -55,6 +62,9 @@ interface OrderForm {
   priority: ServiceOrderPriority;
   estimate: string;
   due_at: string;
+  warranty_days: number;
+  warranty_terms: string;
+  checklist: { title: string; completed: boolean; completed_at: string | null }[];
 }
 
 const EMPTY_FORM: OrderForm = {
@@ -70,6 +80,9 @@ const EMPTY_FORM: OrderForm = {
   priority: 'normal',
   estimate: '',
   due_at: '',
+  warranty_days: 0,
+  warranty_terms: '',
+  checklist: [],
 };
 const SELECT_CLASS = 'h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const PAGE_SIZE = 25;
@@ -121,12 +134,21 @@ function formFromOrder(order: ServiceOrder): OrderForm {
     priority: order.priority,
     estimate: toDecimal(order.estimate_minor),
     due_at: order.due_at ? toLocalDateTime(order.due_at) : '',
+    warranty_days: order.warranty_days,
+    warranty_terms: order.warranty_terms,
+    checklist: (order.checklist ?? []).map((item) => ({
+      title: item.title,
+      completed: item.completed,
+      completed_at: item.completed_at ?? null,
+    })),
   };
 }
 
 export function ServiceOrdersView() {
   const t = useTranslations('ServiceOrders');
-  const { accountId, canSendMessages } = useAuth();
+  const { accountId, canSendMessages, canEditSettings } = useAuth();
+  const { modules } = useBusinessConfig();
+  const settings = readServiceOrderSettings(modules.find((moduleEntry) => moduleEntry.key === 'service_orders')?.workspace_settings);
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
   const [contacts, setContacts] = useState<ContactOption[]>([]);
   const [query, setQuery] = useState('');
@@ -140,7 +162,10 @@ export function ServiceOrdersView() {
   const [editing, setEditing] = useState<ServiceOrder | null>(null);
   const [form, setForm] = useState<OrderForm>(EMPTY_FORM);
 
-  const statusLabel = useCallback((status: ServiceOrderStatus) => t(`statuses.${status}`), [t]);
+  const statusLabel = useCallback(
+    (status: ServiceOrderStatus) => settings.statusLabels[status] || t(`statuses.${status}`),
+    [settings.statusLabels, t],
+  );
   const priorityLabel = useCallback((priority: ServiceOrderPriority) => t(`priorities.${priority}`), [t]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const contactLabel = useMemo(() => new Map(contacts.map((contact) => [
@@ -218,6 +243,7 @@ export function ServiceOrdersView() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
+          checklist: editing ? form.checklist : undefined,
           estimate_minor: estimateMinor,
           due_at: form.due_at ? new Date(form.due_at).toISOString() : null,
         }),
@@ -241,12 +267,22 @@ export function ServiceOrdersView() {
           <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('description')}</p>
         </div>
-        {canSendMessages && (
-          <Button onClick={() => start()}>
-            <Plus className="size-4" />
-            {t('new')}
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {canEditSettings && (
+            <Link
+              href="/service-orders/settings"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 md:h-8 md:px-2.5"
+            >
+              <Settings2 className="size-4" />{t('settings')}
+            </Link>
+          )}
+          {canSendMessages && (
+            <Button onClick={() => start()}>
+              <Plus className="size-4" />
+              {t('new')}
+            </Button>
+          )}
+        </div>
       </header>
 
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
@@ -290,10 +326,19 @@ export function ServiceOrdersView() {
                     {order.brand || order.model ? ` · ${[order.brand, order.model].filter(Boolean).join(' ')}` : ''}
                   </p>
                   <p className="mt-1 line-clamp-1 text-sm text-muted-foreground">{order.reported_issue}</p>
+                  {order.checklist?.length > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {t('checklistProgress', {
+                        completed: order.checklist.filter((item) => item.completed).length,
+                        total: order.checklist.length,
+                      })}
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="rounded-full bg-muted px-2 py-1">{statusLabel(order.status)}</span>
                   <span className="rounded-full border border-border px-2 py-1">{priorityLabel(order.priority)}</span>
+                  {order.warranty_days > 0 && <span className="rounded-full bg-primary/10 px-2 py-1 text-primary">{t('warrantyBadge', { days: order.warranty_days })}</span>}
                   {order.estimate_minor !== null && <span className="font-medium tabular-nums">{formatEstimate(order.estimate_minor, order.currency)}</span>}
                   {order.due_at && <span className="text-muted-foreground">{new Date(order.due_at).toLocaleDateString()}</span>}
                 </div>
@@ -380,6 +425,39 @@ export function ServiceOrdersView() {
                 <Label htmlFor="service-order-due">{t('dueAt')}</Label>
                 <Input id="service-order-due" type="datetime-local" value={form.due_at} onChange={(event) => update('due_at', event.target.value)} />
               </div>
+              {editing && (form.warranty_days > 0 || form.warranty_terms) && (
+                <div className="grid gap-1 sm:col-span-2">
+                  {form.warranty_days > 0 && <p className="text-sm font-medium">{t('warrantyBadge', { days: form.warranty_days })}</p>}
+                  {form.warranty_terms && (
+                    <>
+                      <p className="text-sm font-medium">{t('warrantyTerms')}</p>
+                      <p className="text-sm text-muted-foreground">{form.warranty_terms}</p>
+                    </>
+                  )}
+                </div>
+              )}
+              {editing && form.checklist.length > 0 && (
+                <fieldset className="grid gap-3 sm:col-span-2">
+                  <legend className="text-sm font-medium">{t('checklistTitle')}</legend>
+                  {form.checklist.map((item, index) => (
+                    <label key={`${item.title}-${index}`} className="flex items-start gap-2 text-sm">
+                      <Checkbox
+                        checked={item.completed}
+                        onCheckedChange={(checked) => update('checklist', form.checklist.map((entry, entryIndex) => (
+                          entryIndex === index
+                            ? {
+                                ...entry,
+                                completed: checked === true,
+                                completed_at: checked === true ? entry.completed_at ?? new Date().toISOString() : null,
+                              }
+                            : entry
+                        )))}
+                      />
+                      <span className={item.completed ? 'text-muted-foreground line-through' : ''}>{item.title}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" disabled={saving} onClick={() => setDialogOpen(false)}>{t('cancel')}</Button>

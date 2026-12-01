@@ -32,4 +32,37 @@ describe('validateServiceOrder', () => {
     expect(validateServiceOrder({ ...validInput, contact_id: 'not-a-uuid' })).toBeNull();
     expect(validateServiceOrder({ ...validInput, estimate_minor: '-1' })).toBeNull();
   });
+
+  it('validates checklist items and preserves their completion timestamps', () => {
+    const completedAt = '2026-03-10T12:30:00.000Z';
+    expect(validateServiceOrder({
+      ...validInput,
+      checklist: [
+        { title: 'Registrar fotos', completed: true, completed_at: completedAt },
+        { title: 'Testar equipamento', completed: false, completed_at: completedAt },
+      ],
+    })?.checklist).toEqual([
+      { title: 'Registrar fotos', completed: true, completed_at: completedAt },
+      { title: 'Testar equipamento', completed: false, completed_at: null },
+    ]);
+    expect(validateServiceOrder({
+      ...validInput,
+      checklist: [{ title: 'Registrar fotos', completed: true }],
+    })?.checklist?.[0].completed_at).toBeTruthy();
+  });
+
+  it('rejects malformed or oversized checklists', () => {
+    expect(validateServiceOrder({
+      ...validInput,
+      checklist: [{ title: 'x'.repeat(161), completed: false }],
+    })).toBeNull();
+    expect(validateServiceOrder({
+      ...validInput,
+      checklist: [{ title: 'Registrar fotos', completed: 'yes' }],
+    })).toBeNull();
+    expect(validateServiceOrder({
+      ...validInput,
+      checklist: Array.from({ length: 51 }, (_, index) => ({ title: `Item ${index}`, completed: false })),
+    })).toBeNull();
+  });
 });
